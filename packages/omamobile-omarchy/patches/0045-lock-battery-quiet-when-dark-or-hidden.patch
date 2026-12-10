@@ -1,0 +1,51 @@
+# Lock: stop LockBattery from polling while the screen is dark or hidden.
+#
+# Service.qml instantiates two LockView items: lockView inside WlSessionLockSurface,
+# and a second LockView inside previewWindow (PanelWindow, always constructed with
+# visible: root.previewVisible). Patch 0023 wired displayDark on lockView, but left
+# previewWindow's LockView at its default (displayDark: false), so its LockBattery
+# timer ran every 15 s (4 spawns/min of timeout + bash = 8 processes/min) 24/7 even
+# while unlocked or with the display dark. Guard lockView with !root.locked as well,
+# bind displayDark: !root.previewVisible on previewWindow's LockView, and guard
+# LockBattery's initial and wake-serial refreshes with `if (lit)` so a hidden or
+# dark instance never spawns a probe.
+#
+# Measured on Redmi Note 11 (spes, 20 s locked dark screen): 0 LockBattery spawns
+# (down from 8 processes/min all night), quickshell CPU 0.40%, total CPU 1.23%.
+#
+# Against Omarchy 4.5, after 0003, 0023, 0026.
+
+diff --git i/shell/plugins/lock/LockBattery.qml w/shell/plugins/lock/LockBattery.qml
+--- i/shell/plugins/lock/LockBattery.qml
++++ w/shell/plugins/lock/LockBattery.qml
+@@ -49,8 +49,8 @@ Item {
+       full = false
+     }
+   }
+-  onWakeSerialChanged: refresh()
+-  Component.onCompleted: refresh()
++  onWakeSerialChanged: if (lit) refresh()
++  Component.onCompleted: if (lit) refresh()
+ 
+   Timer {
+     interval: 15000
+diff --git i/shell/plugins/lock/Service.qml w/shell/plugins/lock/Service.qml
+--- i/shell/plugins/lock/Service.qml
++++ w/shell/plugins/lock/Service.qml
+@@ -521,7 +521,7 @@
+         keypad: root.keypad
+         wakeSerial: root.wakeSerial
+         blankSerial: root.blankSerial
+-        displayDark: root.displayDark
++        displayDark: root.displayDark || !root.locked
+         anchors.fill: parent
+         backgroundPath: root.backgroundPath
+         videoPosterPath: root.videoPosterPath
+@@ -550,6 +550,7 @@
+ 
+     LockView {
+       keypad: root.keypad
++      displayDark: !root.previewVisible
+       anchors.fill: parent
+       backgroundPath: root.backgroundPath
+       videoPosterPath: root.videoPosterPath

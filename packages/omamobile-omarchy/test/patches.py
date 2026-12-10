@@ -303,6 +303,72 @@ def synthetic(t):
     ok(len(pats) == len(glob.glob(os.path.join(SERIES, "*.patch"))) and all(p.files for p in pats), "the shipped series parses (%d patches)" % len(pats))
     ok(all(f.startswith("usr/share/omarchy/") for p in pats for f in p.files), "shipped series: paths land in /usr/share/omarchy")
 
+    # 0045 and 0046 apply with --fuzz=0 and reverse cleanly on Omarchy 4.5 context
+    # (after 0003, 0023, 0026 for lock, and after 0015 for notifications).
+    lock_root = os.path.join(t, "lock-notif-40-41")
+    p0026 = open(os.path.join(SERIES, "0026-lock-battery-status.patch")).read()
+    lb_lines = []
+    in_lb = False
+    for line in p0026.splitlines(keepends=True):
+        if line.startswith("+++ w/shell/plugins/lock/LockBattery.qml"):
+            in_lb = True
+            continue
+        if in_lb:
+            if line.startswith("diff --git "):
+                break
+            if line.startswith("@@"):
+                continue
+            if line.startswith("+"):
+                lb_lines.append(line[1:])
+    lock_service_45 = (
+        "      LockView {\n"
+        "        id: lockView\n"
+        "        keypad: root.keypad\n"
+        "        wakeSerial: root.wakeSerial\n"
+        "        blankSerial: root.blankSerial\n"
+        "        displayDark: root.displayDark\n"
+        "        anchors.fill: parent\n"
+        "        backgroundPath: root.backgroundPath\n"
+        "        videoPosterPath: root.videoPosterPath\n"
+        "      }\n"
+        "    exclusionMode: ExclusionMode.Ignore\n\n"
+        "    LockView {\n"
+        "      keypad: root.keypad\n"
+        "      anchors.fill: parent\n"
+        "      backgroundPath: root.backgroundPath\n"
+        "      videoPosterPath: root.videoPosterPath\n"
+        "    }\n"
+    )
+    notif_service_45 = (
+        "      readonly property bool stepAside: service.fullscreenOn(String(modelData.name))\n"
+        "      readonly property bool hasSomethingToShow: showingNotifications && toasts.count > 0\n"
+        "      visible: !stepAside || hasSomethingToShow\n"
+        "      color: \"transparent\"\n\n"
+        "      WlrLayershell.namespace: \"omarchy-notifications\"\n"
+    )
+    ln_files = {
+        "usr/share/omarchy/shell/plugins/lock/LockBattery.qml": "".join(lb_lines),
+        "usr/share/omarchy/shell/plugins/lock/Service.qml": lock_service_45,
+        "usr/share/omarchy/shell/plugins/notifications/Service.qml": notif_service_45,
+    }
+    install_omarchy(lock_root, "4.5.0-1", ln_files, {})
+    s4041 = os.path.join(t, "series4041")
+    os.makedirs(s4041)
+    for pname in ("0045-lock-battery-quiet-when-dark-or-hidden.patch",
+                  "0046-notifications-unmap-overlay-when-idle.patch"):
+        shutil.copy2(os.path.join(SERIES, pname), os.path.join(s4041, pname))
+    rc, out = run(lock_root, "apply", series=s4041, env=env)
+    ok(rc == 0, "0045+0046: apply with --fuzz=0 and verify reverse cleanly (%s)" % out.strip().splitlines()[-1:])
+    lb_after = read(lock_root, "usr/share/omarchy/shell/plugins/lock/LockBattery.qml") or ""
+    ls_after = read(lock_root, "usr/share/omarchy/shell/plugins/lock/Service.qml") or ""
+    ns_after = read(lock_root, "usr/share/omarchy/shell/plugins/notifications/Service.qml") or ""
+    ok("Component.onCompleted: if (lit) refresh()" in lb_after and "onWakeSerialChanged: if (lit) refresh()" in lb_after,
+       "0045: LockBattery guards initial and wake-serial refreshes with lit")
+    ok("displayDark: root.displayDark || !root.locked" in ls_after and "displayDark: !root.previewVisible" in ls_after,
+       "0045: both lockView and previewWindow pass displayDark")
+    ok("visible: hasSomethingToShow || takesKeyboard" in ns_after and "visible: !stepAside" not in ns_after,
+       "0046: omarchy-notifications unmaps when idle")
+
 
 # ---------------------------------------------------------------- the real package
 

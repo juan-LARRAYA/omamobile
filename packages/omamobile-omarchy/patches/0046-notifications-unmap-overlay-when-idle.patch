@@ -1,0 +1,27 @@
+# Notifications: unmap the omarchy-notifications overlay when idle.
+#
+# On desktop, omarchy-notifications keeps a full-height transparent overlay
+# mapped while idle so remapping cannot drag a scrolling layout's viewport. On
+# a phone (single output, high scale), that idle overlay holds a full-height
+# 3x/4x GPU buffer (1182x2400 on a 1080x2400 screen, ~24-34 MB of GEM memory;
+# more on QHD panels) even when no toast is shown. Unmap the overlay whenever
+# there is nothing to show and keyboard navigation is inactive; it maps again
+# as soon as a toast arrives or keyboard mode starts.
+#
+# Measured on Redmi Note 11 (spes): omarchy-notifications drops out of
+# `hyprctl -j layers` when idle (6 layers instead of 7) and quickshell GPU
+# memory drops from 157.3 MB to 133.4 MB (-24 MB from this layer alone).
+#
+# Against Omarchy 4.5, after 0015, 0017, 0019.
+
+diff --git i/shell/plugins/notifications/Service.qml w/shell/plugins/notifications/Service.qml
+--- i/shell/plugins/notifications/Service.qml
++++ w/shell/plugins/notifications/Service.qml
+@@ -1556,6 +1556,6 @@
+       readonly property bool stepAside: service.fullscreenOn(String(modelData.name))
+       readonly property bool hasSomethingToShow: showingNotifications && toasts.count > 0
+-      visible: !stepAside || hasSomethingToShow
++      visible: hasSomethingToShow || takesKeyboard
+       color: "transparent"
+ 
+       WlrLayershell.namespace: "omarchy-notifications"

@@ -1,23 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Tests for bin/omamobile-call-watch: its helpers, then the watcher on a
+"""Tests for the native C omamobile-call-watch (src/call-watch.c) on a
 private session bus (test/all runs it under dbus-run-session) against a
-fake omatel agent: the first line, a call that rings, is answered and ends,
-mute, the agent going away and coming back, the quick replies from
-omatel's settings, and the CallCard name it holds."""
+fake omatel agent: the first line, quick replies from omatel's settings,
+a call that rings, is answered and ends, mute, silenced calls, sleep hold,
+the agent going away and coming back, --observe, and the CallCard name."""
 
-import importlib.machinery
-import importlib.util
 import json
 import os
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOOL = os.path.join(HERE, "..", "bin", "omamobile-call-watch")
+PKG = os.path.dirname(HERE)
 failures = 0
 
 
@@ -28,53 +27,17 @@ def check(name, condition, detail=""):
         failures += 1
 
 
-loader = importlib.machinery.SourceFileLoader("call_watch", TOOL)
-spec = importlib.util.spec_from_loader("call_watch", loader)
-cw = importlib.util.module_from_spec(spec)
-loader.exec_module(cw)
-
-# ---------------------------------------------------------------- helpers
-
-with tempfile.TemporaryDirectory() as d:
-    p = os.path.join(d, "settings.toml")
-    with open(p, "w") as f:
-        f.write('quick_replies = ["Driving", "", "Call me later"]\n')
-    check("replies come from omatel's settings, blanks dropped", cw.quick_replies(p) == ["Driving", "Call me later"], cw.quick_replies(p))
-    check("no settings file: omatel's defaults", cw.quick_replies(os.path.join(d, "none.toml")) == cw.DEFAULT_REPLIES)
-    with open(p, "w") as f:
-        f.write("quick_replies = 3\n")
-    check("a malformed setting: the defaults", cw.quick_replies(p) == cw.DEFAULT_REPLIES)
-
-line = json.loads(cw.state_line(True, [("/c/1", "+12025550123", "Ada", "incoming", "ringing-in", 10, 0)],
-                                {"Muted": True, "Route": "speaker"}, ["x"]))
-check("a state line carries the calls, mute, route and replies",
-      line["calls"][0]["number"] == "+12025550123" and line["muted"] and line["route"] == "speaker" and line["replies"] == ["x"], line)
-check("no agent, no calls", json.loads(cw.state_line(False, [("a", "", "", "", "", 0, 0)], {}, []))["calls"] == [])
-
-# The sleep inhibitor: held once while wanted, released once, and a
-# failure to take it leaves the phone unheld and retries later.
-events = []
-hold = cw.SleepHold(take=lambda: events.append("take") or 7, close=lambda fd: events.append(("close", fd)))
-hold.update(True); hold.update(True); hold.update(False); hold.update(False)
-check("a sleep hold is taken once and released once", events == ["take", ("close", 7)], events)
-tries = []
-def refuse():
-    tries.append(1)
-    raise RuntimeError("polkit said no")
-hold = cw.SleepHold(take=refuse, close=lambda fd: None)
-check("a refused hold leaves the phone unheld", hold.update(True) is False and hold.fd is None)
-hold.update(True)
-check("and is tried again at the next update", len(tries) == 2, tries)
-
-# ---------------------------------------------------------------- on a bus
+def find_bin(tmp):
+    bdir = os.environ.get("OMAMOBILE_SHELL_BUILDDIR")
+    if bdir and os.path.isfile(os.path.join(bdir, "omamobile-call-watch")):
+        return os.path.join(bdir, "omamobile-call-watch")
+    out = os.path.join(tmp, "omamobile-call-watch")
+    subprocess.run(["make", "-s", "-C", os.path.join(PKG, "src"), "BUILDDIR=" + tmp, out], check=True)
+    return out
 
 
-def bus_tests():
+def bus_tests(tool):
     import dbus
-    import dbus.service
-    import dbus.mainloop.glib
-
-    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 
     agent_src = r'''
 import sys, dbus, dbus.service, dbus.mainloop.glib
@@ -98,7 +61,6 @@ class Phone(dbus.service.Object):
     def CallStateChanged(self, c): pass
     @dbus.service.signal(dbus.PROPERTIES_IFACE, signature="sa{sv}as")
     def PropertiesChanged(self, i, c, x): pass
-    # Test control, over the same bus.
     @dbus.service.method("org.test.Control", in_signature="s")
     def Do(self, what):
         if what == "ring":
@@ -140,10 +102,11 @@ GLib.MainLoop().run()
                     return f.read().split()
             except FileNotFoundError:
                 return []
+
         os.makedirs(os.path.join(home, "omatel"))
         with open(os.path.join(home, "omatel", "settings.toml"), "w") as f:
-            f.write('quick_replies = ["Driving"]\n')
-        watcher = subprocess.Popen([sys.executable, "-B", TOOL, "--no-wake"], stdout=subprocess.PIPE, text=True, env=env)
+            f.write('quick_replies = ["Driving", "", "Call me later"]\n')
+        watcher = subprocess.Popen([tool, "--no-wake"], stdout=subprocess.PIPE, text=True, env=env)
 
         def next_line(timeout=5):
             r, _, _ = select.select([watcher.stdout], [], [], timeout)
@@ -161,7 +124,8 @@ GLib.MainLoop().run()
 
         try:
             first = next_line()
-            check("starts with a line, no agent yet", first is not None and first["agent"] is False and first["replies"] == ["Driving"], first)
+            check("starts with a line, no agent yet, settings quick_replies parsed",
+                  first is not None and first["agent"] is False and first["replies"] == ["Driving", "Call me later"], first)
             bus = dbus.SessionBus()
             deadline = time.monotonic() + 5
             while not bus.name_has_owner("org.omamobile.CallCard") and time.monotonic() < deadline:
@@ -206,29 +170,53 @@ GLib.MainLoop().run()
             watcher.wait(timeout=5)
 
 
-def observe_test():
+def observe_test(tool):
     import dbus
     d = tempfile.mkdtemp()
     hold_log = os.path.join(d, "hold.log")
-    w = subprocess.Popen([sys.executable, "-B", TOOL, "--observe"], stdout=subprocess.PIPE, text=True,
-                         env=dict(os.environ, OMAMOBILE_CALL_WATCH_HOLD_LOG=hold_log))
+    w = subprocess.Popen([tool, "--observe"], stdout=subprocess.PIPE, text=True,
+                         env=dict(os.environ, XDG_CONFIG_HOME=d, OMAMOBILE_CALL_WATCH_HOLD_LOG=hold_log))
     try:
         r, _, _ = select.select([w.stdout], [], [], 5)
         first = json.loads(w.stdout.readline()) if r else None
-        check("--observe still reports", first is not None and "calls" in first, first)
+        check("--observe still reports with default replies",
+              first is not None and "calls" in first and len(first["replies"]) == 4, first)
         check("--observe never takes the card's name", not dbus.SessionBus().name_has_owner("org.omamobile.CallCard"))
         check("--observe never holds sleep off", not os.path.exists(hold_log))
     finally:
         w.terminate()
         w.wait(timeout=5)
-        import shutil
         shutil.rmtree(d, ignore_errors=True)
 
 
-if os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
-    bus_tests()
-    observe_test()
-else:
-    print("ok - call watch: on a bus # SKIP no session bus (run under dbus-run-session)")
+def pipe_close_test(tool):
+    import dbus
+    w = subprocess.Popen([tool, "--no-wake"], stdout=subprocess.PIPE, text=True)
+    try:
+        r, _, _ = select.select([w.stdout], [], [], 5)
+        check("pipe close: the first line comes", bool(r) and w.stdout.readline().strip().startswith("{"))
+        w.stdout.close()
+        try:
+            w.wait(timeout=3)
+            gone = True
+        except subprocess.TimeoutExpired:
+            gone = False
+        check("exits when the shell closes its stdout, with no event to write", gone)
+        time.sleep(0.2)
+        check("the CallCard name goes with it", not dbus.SessionBus().name_has_owner("org.omamobile.CallCard"))
+    finally:
+        if w.poll() is None:
+            w.kill()
+            w.wait(timeout=5)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    tool = find_bin(tmp)
+    if os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        bus_tests(tool)
+        observe_test(tool)
+        pipe_close_test(tool)
+    else:
+        print("ok - call watch: on a bus # SKIP no session bus (run under dbus-run-session)")
 
 sys.exit(1 if failures else 0)

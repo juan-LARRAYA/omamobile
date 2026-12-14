@@ -11,6 +11,11 @@ fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 real_home=$(getent passwd "$(id -u)" | cut -d: -f6) || real_home=
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
+if [[ -z ${OMAMOBILE_SHELL_BUILDDIR:-} ]]; then
+  export OMAMOBILE_SHELL_BUILDDIR="$fixture/build"
+  make -s -C src BUILDDIR="$OMAMOBILE_SHELL_BUILDDIR" || fail "native C watchers build"
+fi
+export BUILDDIR="$OMAMOBILE_SHELL_BUILDDIR"
 export HOME="$fixture/home"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
 export XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
@@ -508,15 +513,9 @@ if sed -n '/if (ev\.event === "claimed")/,/} else if/p' plugins/omamobile.finger
 fi
 pass "fingerprint target wiring"
 
-# The on-screen keyboard watcher (squeekboard's sm.puri.OSK0 Visible).
-python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-osk-watch || fail "omamobile-osk-watch parses"
-python3 -B -c '
-import importlib.machinery, importlib.util
-loader = importlib.machinery.SourceFileLoader("osk", "bin/omamobile-osk-watch")
-spec = importlib.util.spec_from_loader("osk", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
-assert m.line_for(True) == "visible true" and m.line_for(0) == "visible false"
-assert m.NAME == "sm.puri.OSK0" and m.PATH == "/sm/puri/OSK0"
-' || fail "omamobile-osk-watch lines"
+# The on-screen keyboard watcher (native C sd-bus, squeekboard's sm.puri.OSK0 Visible).
+[[ -x $OMAMOBILE_SHELL_BUILDDIR/omamobile-osk-watch ]] || fail "omamobile-osk-watch built"
+bash test/osk-watch.sh || fail "omamobile-osk-watch"
 grep -c "omamobile-osk-watch" plugins/omamobile.fingerprint/Fingerprint.qml >/dev/null || fail "the fingerprint plugin runs the keyboard watcher"
 grep -c "omamobile-osk-watch" plugins/omamobile.keyboard/Keyboard.qml >/dev/null || fail "the keyboard plugin follows the watcher"
 python3 -c 'import json; assert {"id": "omamobile.keyboard"} in json.load(open("profile/shell.json"))["plugins"]' || fail "the profile enables the keyboard plugin"
@@ -1193,7 +1192,7 @@ fi
 if command -v node >/dev/null; then
   node test/call-model.js >/dev/null || { node test/call-model.js; fail "call card model"; }
 fi
-python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-call-watch || fail "omamobile-call-watch parses"
+[[ -x $OMAMOBILE_SHELL_BUILDDIR/omamobile-call-watch ]] || fail "omamobile-call-watch built"
 if command -v dbus-run-session >/dev/null; then
   if ! out=$(dbus-run-session -- python3 -B test/call-watch.py 2>&1); then
     grep -v '^ok' <<<"$out" || true
@@ -1228,7 +1227,7 @@ if command -v node >/dev/null; then
   node test/status-model.js >/dev/null || { node test/status-model.js; fail "status bar model"; }
   node test/battery-state.js || fail "battery state bindings"
 fi
-python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-cell-watch || fail "omamobile-cell-watch parses"
+[[ -x $OMAMOBILE_SHELL_BUILDDIR/omamobile-cell-watch ]] || fail "omamobile-cell-watch built"
 if command -v dbus-run-session >/dev/null; then
   if ! out=$(dbus-run-session -- python3 -B test/cell-watch.py 2>&1); then
     grep -v '^ok' <<<"$out" || true
@@ -1392,9 +1391,9 @@ PY
 pass "Mobile network page"
 bash -n bin/omamobile-sleepd || fail "omamobile-sleepd parses"
 bash test/sleepd.sh || fail "omamobile-sleepd"
-python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-doubletap || fail "omamobile-doubletap parses"
+[[ -x $OMAMOBILE_SHELL_BUILDDIR/omamobile-doubletap ]] || fail "omamobile-doubletap built"
 python3 -B test/doubletap.py >/dev/null || { python3 -B test/doubletap.py | grep -v '^ok'; fail "omamobile-doubletap"; }
-pass "omamobile-doubletap: double taps and the touchscreen by its capabilities"
+pass "omamobile-doubletap: double taps and dark-unlocked daemon"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-weather || fail "omamobile-weather parses"
 python3 -B test/weather.py 2>/dev/null || fail "omamobile-weather"
 tmp=$(mktemp -d); trap 'rm -rf -- "$tmp" "$fixture"' EXIT
@@ -1460,6 +1459,10 @@ grep -cx 'ExecStart=/usr/bin/omamobile-sleepd' systemd/user/omamobile-sleepd.ser
    $(readlink "$u/graphical-session.target.wants/omamobile-doubletap.service") == ../omamobile-doubletap.service ]] \
   || fail "the double-tap watcher is staged and runs for every user's session"
 grep -cx 'ExecStart=/usr/bin/omamobile-doubletap' systemd/user/omamobile-doubletap.service >/dev/null || fail "the unit runs the double-tap watcher"
+# The native C watchers are staged.
+for bin in omamobile-call-watch omamobile-cell-watch omamobile-doubletap omamobile-osk-watch; do
+  [[ -x $tmp/root/usr/bin/$bin ]] || fail "install stages $bin"
+done
 # The lock screen's weather: a timer for every session, a one-shot service.
 [[ -x $tmp/root/usr/bin/omamobile-weather && -f $u/omamobile-weather.service && -f $u/omamobile-weather.timer &&
    $(readlink "$u/graphical-session.target.wants/omamobile-weather.timer") == ../omamobile-weather.timer ]] \

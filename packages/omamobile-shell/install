@@ -8,6 +8,14 @@ destination=${1:?Usage: ./install DESTDIR}
 for program in bin/*; do
   install -Dm755 "$program" "$destination/usr/bin/${program#bin/}"
 done
+builddir=${BUILDDIR:-"$PWD/src/build"}
+if [[ ! -x $builddir/omamobile-call-watch || ! -x $builddir/omamobile-cell-watch || \
+      ! -x $builddir/omamobile-doubletap || ! -x $builddir/omamobile-osk-watch ]]; then
+  make -s -C src BUILDDIR="$builddir"
+fi
+for program in omamobile-call-watch omamobile-cell-watch omamobile-doubletap omamobile-osk-watch; do
+  install -Dm755 "$builddir/$program" "$destination/usr/bin/$program"
+done
 while IFS= read -r -d '' file; do
   install -Dm644 "$file" "$destination/usr/share/omamobile/shell/$file"
 done < <(find plugins profile hypr branding -type f -print0)

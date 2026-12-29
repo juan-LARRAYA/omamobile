@@ -1,0 +1,73 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# tools/husky-deadman-phone's preflight refuses unless modprobe's own
+# configuration blocks max77759_charger (#282): a file in /etc/modprobe.d
+# replaces the package's file of the same name, so a blacklist line in the
+# hidden file doesn't count, and /run/modprobe.d is empty after a reset. Runs
+# preflight with the real modprobe on made-up modprobe.d folders; no module is
+# loaded and no phone is needed.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
+pass() { printf 'ok - %s\n' "$1"; }
+PATH=$PATH:/usr/sbin:/sbin
+command -v modprobe >/dev/null || { echo "ok - # skip: no modprobe"; exit 0; }
+
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+src=tools/husky-deadman-phone
+for f in charger_blocked preflight; do
+  awk -v f="$f" 'index($0, f "() {") == 1 {p=1} p {print} p && /^}/ {exit}' "$src" > "$tmp/$f"
+  [[ $(head -1 "$tmp/$f") == "$f() {"* && $(tail -1 "$tmp/$f") == "}" ]] || fail "$f extracted"
+done
+cat "$tmp/charger_blocked" "$tmp/preflight" > "$tmp/fns"
+
+# check ETC LIB RUN: what preflight says for STEP (default wd-drill, which
+# stops right after this check) with ETC, LIB and RUN as the package file's
+# contents in the etc, usr/lib and run folders; "-" for no file. SECOND goes
+# into a second file in usr/lib, read after the first.
+check() {
+  local d; d=$(mktemp -d "$tmp/XXXXXX"); mkdir -p "$d"/{etc,run,usr/lib}/modprobe.d
+  [[ $1 == - ]] || printf '%b\n' "$1" > "$d/etc/modprobe.d/omamobile-max77759.conf"
+  [[ $2 == - ]] || printf '%b\n' "$2" > "$d/usr/lib/modprobe.d/omamobile-max77759.conf"
+  [[ $3 == - ]] || printf '%b\n' "$3" > "$d/run/modprobe.d/omamobile-max77759.conf"
+  [[ -z ${SECOND:-} ]] || printf '%b\n' "$SECOND" > "$d/usr/lib/modprobe.d/z.conf"
+  M=$d FNS=$tmp/fns bash -c '
+    set -u
+    BOARD=test I_TRIP=1 STEPS="noop wd-drill b3-charger" BUS=1 PSY=$M ilim=1 ILIM_MAX=1
+    udc_state() { echo configured; }
+    charger_loaded() { return 1; }
+    i2cget() { :; }
+    refuse() { echo "refused: $*"; }
+    # the same folders under $M; without -C, the ones modprobe reads by itself
+    modprobe() {
+      local a=()
+      while [[ ${1:-} == -C ]]; do a+=(-C "$M$2"); shift 2; done
+      [[ $* == -c ]] || { echo "modprobe $*" >&2; return 1; }
+      ((${#a[@]})) || a=(-C "$M/etc/modprobe.d" -C "$M/run/modprobe.d" -C "$M/usr/local/lib/modprobe.d" -C "$M/usr/lib/modprobe.d")
+      command modprobe "${a[@]}" -c
+    }
+    source "$FNS"
+    preflight "${STEP:-wd-drill}" && echo passed || true'
+}
+# want PATTERN ETC LIB RUN NAME: PATTERN must match the output, one line
+want() {
+  local out; out=$(check "$2" "$3" "$4")
+  # shellcheck disable=SC2053  # a pattern on purpose
+  [[ $out == $1 && $out != *$'\n'* ]] || fail "$5 (got: $out)"
+  pass "$5"
+}
+no="refused: max77759_charger is not blocked*"
+load='install max77759_charger /sbin/modprobe --ignore-install max77759_charger'
+
+want passed - 'blacklist max77759_charger' - "the package's blacklist passes"
+want passed - 'install max77759_charger /bin/false' - "an install line passes"
+want passed 'blacklist max77759_charger' - - "a blacklist in /etc passes"
+want "$no" '# unblocked for a test' 'blacklist max77759_charger' - "a same-named file in /etc without the line is refused"
+want "$no" - - - "no file is refused"
+want "$no" - '#blacklist max77759_charger\nblacklist max77759_charger_x\noptions max77759_charger temp_guard=1' - "a comment, another module and options are refused"
+want "$no" - "$load" - "an install line that loads the driver is refused"
+STEP=noop want passed - - - "noop doesn't need the block"
+want "$no" - - 'blacklist max77759_charger' "a blacklist only in /run is refused"
+SECOND='install max77759_charger /bin/false' want "$no" - "$load" - "an install line that loads the driver before a false one is refused"
+SECOND='install max77759_charger /bin/true' want passed - 'install max77759_charger /bin/false' - "two install lines with false and true pass"
+STEP=b3-charger want "$no" - - - "b3-charger needs the block too"

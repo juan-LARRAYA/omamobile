@@ -1,0 +1,53 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Configure QMAPv5 aggregation on the SDX55M PCIe2 endpoint 4 (mhi_hwip0).
+#
+# Upstream ModemManager 1.24 omits endpoint_info in WDA Set Data Format when
+# setting up multiplexed rmnet bearers, configuring the default endpoint while
+# leaving pcie/4 in raw-ip (aggregation disabled). Pre-configuring pcie/4 to
+# qmapv5 with a 16 KiB downlink aggregation cap (matching mhi_net's default
+# 16384-byte MRU) lets ModemManager (--test-multiplex-requested) and
+# NetworkManager bring up working qmapmux* bearers over IP_HW0 (ER4/ER5).
+set -eu
+
+QMICLI="${QMICLI:-qmicli}"
+QMI_DEV="${QMI_DEV:-/dev/wwan0qmi0}"
+EP_TYPE="${EP_TYPE:-pcie}"
+EP_IFACE="${EP_IFACE:-4}"
+DL_MAX_DATAGRAMS="${DL_MAX_DATAGRAMS:-32}"
+DL_MAX_SIZE="${DL_MAX_SIZE:-16384}"
+WDA_RETRIES="${WDA_RETRIES:-15}"
+WDA_SLEEP="${WDA_SLEEP:-1}"
+
+[ -e "$QMI_DEV" ] || exit 0
+command -v "$QMICLI" >/dev/null 2>&1 || exit 0
+
+ep_arg="ep-type=$EP_TYPE,ep-iface-number=$EP_IFACE"
+set_arg="link-layer-protocol=raw-ip,ul-protocol=qmapv5,dl-protocol=qmapv5,dl-max-datagrams=$DL_MAX_DATAGRAMS,dl-datagram-max-size=$DL_MAX_SIZE,$ep_arg"
+
+is_configured() {
+  printf '%s\n' "$1" | grep -q "Uplink data aggregation protocol: 'qmapv5'" &&
+    printf '%s\n' "$1" | grep -q "Downlink data aggregation protocol: 'qmapv5'" &&
+    printf '%s\n' "$1" | grep -q "Downlink data aggregation max size: '$DL_MAX_SIZE'"
+}
+
+if cur=$("$QMICLI" -p -d "$QMI_DEV" --wda-get-data-format="$ep_arg" 2>/dev/null); then
+  if is_configured "$cur"; then
+    exit 0
+  fi
+fi
+
+attempt=0
+while [ "$attempt" -lt "$WDA_RETRIES" ]; do
+  attempt=$((attempt + 1))
+  if out=$("$QMICLI" -p -d "$QMI_DEV" --wda-set-data-format="$set_arg" 2>&1); then
+    if is_configured "$out"; then
+      echo "r8q-modem-wda: $QMI_DEV $EP_TYPE/$EP_IFACE configured for qmapv5 (dl_max=${DL_MAX_SIZE})"
+      exit 0
+    fi
+  fi
+  [ "$attempt" -lt "$WDA_RETRIES" ] && sleep "$WDA_SLEEP"
+done
+
+echo "r8q-modem-wda: failed to configure qmapv5 on $QMI_DEV ($EP_TYPE/$EP_IFACE) after $WDA_RETRIES attempts" >&2
+exit 1

@@ -1,0 +1,83 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omamobile-upower-critical: at a critical battery, power off, but only on a
+# kernel that keeps a power off off.
+#
+# upower's default critical action is a suspend, and eight boots of this
+# phone have ended on it (device/husky/SUSPEND-PLAN.md section 4). Power off
+# at 3 % (the 7 Pro's drop-in) is safe only on a kernel with
+# linux-omamobile#262, which disarms the PMIC's WTSR and SMPL restarts at
+# power off. Without it the PMIC starts the phone again after a power off
+# (#578), and at 3 % that would repeat, one slot B try each time. 8 Pro owners
+# flash their own kernels, so a kernel tag is not enough: this reads the
+# running kernel.
+#
+# linux-omamobile#262 adds no log line, sysfs file or module parameter, its
+# files are built in, and a development kernel's release (push1-g<sha>)
+# doesn't order. Its first commit widens the S2MPG14 RTC regmap's write table
+# from CTRL..UPDATE to CTRL..WTSR, and the regmap's debugfs "access" file
+# shows that: registers 02 (SMPL) and 03 (WTSR) read "y y y n" (readable,
+# writable, volatile, precious) with it and "y n y n" without. The file is
+# built from the driver's tables (regmap_access_show), so reading it reads no
+# PMIC register. It shows the first commit, not the shutdown change; both are
+# in the one PR, so a kernel with one has the other unless it was cherry-picked.
+#
+# This runs before every start of upower (upower.service wants it):
+#   02 and 03 both writable  -> the drop-in goes in /etc/UPower/UPower.conf.d/
+#   anything else            -> the drop-in is removed, and upower keeps its default
+# The removal matters as much: a phone that had the drop-in and is then
+# flashed with an older kernel must lose it before upower reads it.
+# Anything this can't decide is a no. No set -e: an error falls through to the
+# no, and it always exits 0, so upower starts either way.
+set -u
+
+ACCESS=${OMAMOBILE_RTC_ACCESS:-/sys/kernel/debug/regmap/firmware:power-management:pmic-1-rtc/access}
+SOURCE=${OMAMOBILE_UPOWER_CRITICAL_SOURCE:-/usr/share/omamobile/device-husky/upower-critical.conf}
+DROPIN=${OMAMOBILE_UPOWER_CRITICAL_DROPIN:-/etc/UPower/UPower.conf.d/50-omamobile-critical.conf}
+# Half seconds to wait for the regmap: the RTC driver is built in, but its
+# probe can be deferred until the ACPM firmware is up.
+WAIT=${OMAMOBILE_RTC_ACCESS_WAIT:-20}
+
+say() { printf 'omamobile-upower-critical: %s\n' "$*" >&2; }
+
+for ((i = 0; i < WAIT; i++)); do
+  [[ -r $ACCESS ]] && break
+  sleep 0.5
+done
+
+# Yes only when both registers are listed, readable and writable.
+kernel_has_fix() {
+  local reg r w rest n=0
+  [[ -r $ACCESS ]] || { say "can't read $ACCESS (debugfs not mounted, or no RTC regmap)"; return 1; }
+  while read -r reg r w rest; do
+    [[ $reg == 02: || $reg == 03: ]] || continue
+    [[ $r == y && $w == y ]] || { say "RTC register ${reg%:} is not writable: the kernel has no linux-omamobile#262"; return 1; }
+    n=$((n + 1))
+  done < "$ACCESS"
+  ((n == 2)) || { say "RTC registers 02 and 03 not both listed in $ACCESS"; return 1; }
+}
+
+if kernel_has_fix; then
+  if [[ ! -r $SOURCE ]]; then
+    say "no $SOURCE; upower keeps its default"
+    rm -f -- "$DROPIN" || say "could not remove $DROPIN"
+  elif [[ -f $DROPIN && ! -L $DROPIN && $(< "$DROPIN") == "$(< "$SOURCE")" ]]; then
+    say "the kernel has linux-omamobile#262; the drop-in is in place: power off at 3 %"
+  elif rm -f -- "$DROPIN" && install -Dm644 -- "$SOURCE" "$DROPIN"; then
+    say "the kernel has linux-omamobile#262; drop-in placed: power off at 3 %"
+  else
+    say "could not write $DROPIN; upower keeps its default"
+    rm -f -- "$DROPIN"
+  fi
+else
+  if [[ -e $DROPIN || -L $DROPIN ]]; then
+    if rm -f -- "$DROPIN"; then
+      say "drop-in removed; upower keeps its default (a suspend)"
+    else
+      say "could not remove $DROPIN: upower will power off on a kernel that restarts the phone"
+    fi
+  else
+    say "upower keeps its default (a suspend)"
+  fi
+fi
+exit 0

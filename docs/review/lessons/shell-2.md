@@ -3,6 +3,74 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1050. A journal query for "the boot in which unit X ran" must not match
+  `UNIT=X`: a unit whose `Condition*=` fails logs a skip entry with that field
+  on every boot.** #633's first-boot row matched `_SYSTEMD_UNIT=... +
+  UNIT=...` for a `ConditionPathExists=` unit wanted by `multi-user.target`,
+  so "the first boot" was the oldest boot in the journal, and its stand-in
+  `journalctl` returned nothing for a rotated journal. *Check:* read the
+  unit's `Condition*=` and `WantedBy=`; on any systemd host, `journalctl -b -o
+  json --output-fields=UNIT,MESSAGE -g 'unmet condition' -n 1` shows the
+  field; match `_SYSTEMD_UNIT=` (the process's own output) or the start
+  message's ID instead, and write the opposite stand-in. Extends L-685 and
+  L-454. *From:* #633, round 63, 2026-11-20.
+- **L-1042. A report that names columns by position from one listing and reads
+  values from another is fed a listing with a hole.** #953 named Part B's zone
+  temperatures from Part A's order, and a failed zone read shifts every later
+  name; a status of two words shifts the awk fields the same way. *Check:* one
+  fixture with a missing middle element and one with a space inside a field,
+  and read the summary line against the raw block. Extends L-16. *From:* #953,
+  round 63, 2026-11-20.
+- **L-1041. A redaction test whose two secrets contain each other tests one of
+  them.** #953's fixture used a user name that is a prefix of its host name;
+  with the host replacement removed the test still passed. *Check:* delete
+  each replacement in turn and rerun; fixtures use names that share no
+  substring. Extends L-419. *From:* #953, round 63, 2026-11-20.
+- **L-1040. A tool that hides names by pasting them into a `sed` program is
+  run once with a name that is a sed command.** #953's `sed
+  "s/\b$user\b/<user>/g"`, with the name read from a file in the run folder,
+  executed `touch` through GNU sed's `e`; the same quoting gap leaves a name
+  with `/` or a regex character in the published report. *Check:* `grep -n
+  'sed "s/.*\$' <tool>` for variables inside a sed script, find where each
+  value comes from (a file the tool re-reads counts as outside input), and run
+  the tool on a fixture whose value is `a/b/;e touch <scratch>/made-by-sed;#`.
+  Extends L-716 and L-454. *From:* #953, round 63, 2026-11-20.
+- **L-1037. A package test that opens a Unix socket under `$TMPDIR` fails with
+  "path must be shorter than SUN_LEN" when the scratch folder is deep.**
+  omamobile-install-link's `test/all` did under a review folder several levels
+  down, on a PR that doesn't touch it. *Check:* read the failure message
+  before blaming the PR; such a suite is run with a short scratch path, or
+  left to CI. Extends L-674. *From:* #907, round 63, 2026-11-20.
+- **L-1034. An XDG fallback is run with only `HOME` set.**
+  `${XDG_DATA_HOME:-$HOME}` is the home directory, not `~/.local/share`, and a
+  test that sets the XDG variable can't see it. *Check:* `env -i
+  HOME=<scratch> <tool>` and list the scratch home afterwards. Extends L-681.
+  *From:* #855, round 63, 2026-11-20.
+- **L-1033. A new value of an existing option that is "extracted as a mode"
+  before the option is used is followed through every later test of that
+  option.** #855 emptied `known` for `tofu`, and the line that decides whether
+  a call is a custom context (`-n $key$known$alias...`) then treated a pinned
+  call as the default policy: the same control path, so a shared master opened
+  unchecked carried it. *Check:* `grep -n '\$<var>'` below the extraction for
+  every use of the cleared variable, and run the tool with a stand-in `ssh`
+  under each mode with `OMAMOBILE_SSH_SHARE=1`, comparing `ControlPath`.
+  Extends L-450 and L-454. *From:* #855, round 63, 2026-11-20.
+- **L-1026. A call added to an essential step of a failure-tolerant runner is
+  read against the fallbacks of its neighbours.** #839's `systemctl
+  daemon-reload` sits in a function where every other `systemctl` ends in `||
+  echo` or `|| true`; alone without one, it turns a slow reload into a skipped
+  firewall setup, and the test's fake `systemctl` never fails. *Check:* for
+  each new command in a `step ... essential` function, `grep -n '||'` its
+  siblings; if they tolerate failure and the new one doesn't, list what
+  follows it in the function and ask for the fallback and a failing-fake case.
+  Extends L-468 and L-761. *From:* #839, round 63, 2026-11-20.
+- **L-1020. A check script whose tests all run in a "config only" mode has no
+  test of its hardware block, and a PR that extends that block inherits the
+  gap.** #935 added an msm branch to `omamobile-waydroid-check` beside a
+  Panthor branch no test reaches. *Check:* for each environment switch the
+  tests set (`CONFIG_FILE`), list the blocks it skips, and ask the PR that
+  edits one for a sysfs override and a case per branch, the old one included.
+  Extends L-234 and L-454. *From:* #935, round 63, 2026-11-20.
 - **L-1017. A marker file that makes the lock path stand aside is checked for
   every way its writer can die.** #932's "dark for the ear" marker is removed
   in a Python `finally`, which SIGTERM skips, and `omamobile-keys
@@ -342,76 +410,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   each new retry, name the condition under which the retried answer never
   changes and count the calls per hour then. Extends L-302 and L-502. *From:*
   #837, round 60, 2026-11-17.
-- **L-798. A wait removed for one case is checked against the reason the wait
-  was added, in that case.** #837 dropped SleepHold's 10 s grace when Wi-Fi is
-  off; the class's docstring says the grace exists because traffic at a wake
-  brings answers that end the next sleeps early, which is as true with Wi-Fi
-  off. *Check:* read the comment or commit that introduced the delay (`git log
-  -S'<constant>'`), ask whether its reason depends on the condition the PR
-  adds, and ask for the cost measured as the original was (wakes and refused
-  sleeps per idle hour). Extends L-623 and L-235. *From:* #837, round 60,
-  2026-11-17.
-- **L-794. A rule written twice, in shell and in Python, is fed one table and
-  the answers compared.** #850's `modem_slot_suffix` and `slot_suffix()` agree
-  on the PR's cases and differ on a CRLF line, a CR in bootconfig and
-  non-UTF-8 bytes: `Path.read_text()` translates newlines and `splitlines()`
-  splits on more than `\n`, where `grep`, `sed` and `[[ =~ ]]` do not.
-  *Check:* extract both functions, run each over the inputs a hand edit
-  produces (`\r\n`, no final newline, `\xff`, a directory in the file's place)
-  and print the rows that differ; ask for `read_bytes()` and `split('\n')`,
-  and the table in the package's test. Extends L-701 and L-716. *From:* #850,
-  round 60, 2026-11-17.
-- **L-789. A check added in front of a list compare is probed with inputs the
-  author's table lacks, and its file is read on main before the merge.** For
-  #840 a NUL after the last newline, a BOM, a comment line and a FIFO were
-  refused, and main's `omamobile-revoked` (0 bytes) passes, so the nightly
-  publish keeps signing. *Check:* `git cat-file -s origin/main:<the checked
-  file>` and one run of the new check on that exact content, then five inputs
-  outside the PR's own cases. Extends L-454 and L-538. *From:* #840, round 60,
-  2026-11-17.
-- **L-788. When a fix removes the bad input, read the consumer for the same
-  bug with hand-made input.** `build-packages --import` takes two versions of
-  one package in glob order whoever put them there; #824 fixed the one
-  producer. *Check:* find the consumer's loop (`add_to_repo`), feed it the bad
-  input directly, and name the follow-up. Extends L-623. *From:* #824, round
-  60, 2026-11-17.
-- **L-786. A guard added in front of a destructive line is evaluated for each
-  input its description names, with the lines above it read first.** #856's
-  `realpath` check sat after a `mkdir -p` that makes two of its three terms
-  always true and after the checks it claimed to precede; the named case
-  (`/images`) passed it. *Check:* write down each bad input the PR names,
-  trace it from where the variable is set (`grep -n '<VAR>=' <tool>`, a `:-`
-  default included) through every `die` above the guard, and evaluate the
-  guard's condition by hand; for `x=$(cmd)` under `set -e`, check the refusal
-  message can still be reached when `cmd` fails. Extends L-454 and L-664.
-  *From:* #856, round 60, 2026-11-17.
-- **L-784. A host-key policy for the phone is checked against every SSH server
-  that answers its address, and every event that changes a key.**
-  `172.16.42.1` is the initramfs's dropbear (`-R`: a new key per boot, none in
-  release images), the installed system's sshd (a new key per install) and any
-  other phone on the same computer; #855's trust-on-first-use default would
-  have pinned the first and refused the rest, and install-guided's first poll
-  lands in the initramfs. *Check:* `git grep -n 'dropbear\|ssh_host'
-  initramfs/init bin/omamobile rootfs/build-inside`, then walk a first
-  install, a reinstall, an `omamobile.initramfs` boot and a second phone
-  through the policy; count the callers that discard stderr, where a refusal
-  reads as "no SSH". Extends L-764 and L-89. *From:* #855, round 60,
-  2026-11-17.
-- **L-765. `date +%s%3N` is not a millisecond clock everywhere: take milliseconds from `%s%N`.**
-  uutils' `date` (0.10.0, on the build machine) drops the nanoseconds' leading
-  zeros before it takes three digits, so 3 ms into a second reads as 365 and one
-  reading in ten is wrong by up to 900 ms. `omamobile-keys`' one-second wait
-  ended at 605 and 791 ms there and failed `test/keys.sh` about one run in six,
-  which stopped a publish; GNU `date` on the laptop and in CI never showed it.
-  *Check:* `git grep -n '%[0-9]N'`; a timing test that fails on one machine
-  only is run there in a loop with the clock printed, before the code is blamed.
-  See L-710. *From:* #640's test on ms01, round 52, 2026-11-11.
-- **L-764. A new tool that reaches the phone goes through `tools/phone-ssh`
-  and passes on why a transfer failed.** #666's `tools/ncm-transfer` called
-  `ssh` itself in batch mode, so the key, host-key and interface settings
-  from `OMAMOBILE_SSH_*` didn't apply and the contributor's own run needed an
-  uncommitted wrapper; against a fake `ssh` that printed "Host key
-  verification failed." it showed only "FAIL: SSH, size or digest check".
-  *Check:* `grep -n "'ssh'\|\bssh " <new tool>`, read the body for "wrapper"
-  and "locally", and run the tool against a stand-in that fails with a
-  message. Extends L-41, L-89 and L-276. *From:* #666, round 52, 2026-11-11.

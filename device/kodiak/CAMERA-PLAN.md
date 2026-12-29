@@ -139,3 +139,10 @@ Ask the human before any flash, reboot, or hardware-affecting test (`AGENTS.md` 
 1. Which exact reset/torch GPIO and `sgm38122`/`rt6166` regulator rails are needed to drive `/flash@0` (`flash_lm3644`, `0x63` on `i2c@3a1ca000`) under mainline `leds-lm3644` on `kodiak`?
 2. Which exact `sgm38122`, `rt6166`, and `da9188`/`max77779` rails map to each of the 4 camera sensors (`barghest`, `bastet`, `taotie_front`, `taotie_uw`) and `tof_tarasque`?
 3. Will `kodiak` camera capture use a ported LWIS driver or mainline V4L2/CSI-2 sensor + ISP drivers, and which sensors run over `dw-i3c` vs `i2c_designware`?
+
+## Mainline 7.3 hardware findings (2026-12-15)
+
+Evidence labels: `[V]` = measured on the phone, `[C]` = compiled or tested offline only, `[U]` = unknown or not yet measured. `M/` = mainline `7.3.0-rc6-omamobile-kodiak-slotb` (a `linux-omamobile` build) booted on Slot B only, RAM-backed rootfs, all UFS LUNs kept `ro=1`; Slot A, `userdata` and the calibration partitions were never written.
+
+- `[V]` **LSIO-S/E I2C/I3C buses, `rt6166`, and `leds-lm3644` (M/):** with a read-only probe overlay (`kodiak-cam-lsio-rails-c406.dtbo`, built offline on top of `davidsilvasmith/linux-omamobile` branch `kodiak-cam-i3c-cpm-c390` at commit `2e95f142b58d`; updated successor with `regulator-boot-on` published on branch `kodiak-cam-lsio-rails-c410` at commit `1a5b4f98e20d`) enabling LSIO-S/E nodes and camera rails, `7` platform devices bound (`3bcd2020.google-malibu-sgia`, `3bdcb000`/`3a1ca000` `i2c_designware`, `3bdc7000`/`3bdc8000`/`3a1c6000`/`3a1c7000` `dw-i3c-master`) with `5` `i3c` devices and `rt6166-regulator` (`0-0077`, `enabled` at `3200000 uV`; `ldo_22s` `1850000 uV`, `PP1350_CAM` `1350000 uV`). `malibu-lsios-{i2c1,i3c2,i3c3}-apb` report `0 Hz` from CPM `GET_RATE` in `clk_summary` while core clocks report `200 MHz` (`lsios`) / `197 MHz` (`lsioe`) with `0` SErrors. `leds-lm3644` (`/sys/class/leds/white:torch`, `max_brightness=36`) stepped safely `18 -> 0`.
+- `[U]` Runtime `sgm38122@29` regulator probe and V4L2/CSI-2 sensor streaming remain `[U]`.

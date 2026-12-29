@@ -169,6 +169,25 @@ class LifecycleTests(unittest.TestCase):
                     self.response.unlink(missing_ok=True)
             self.assertEqual(handled, [sms], f'status {status}')
 
+    def test_signal_reports_do_not_prolong_the_wait(self):
+        # With the screen on, IND_SIGNAL_STRENGTH comes every second or so;
+        # nothing else for SETTLE_QUIET seconds is quiet.
+        clock = [0.]
+        def packet(ident):
+            return struct.pack('<BBHHxx', 2, 0, ident, 8 + 1) + b'\0'
+        modem = Modem()
+        for others, waited in (({}, 3), ({2: 0x070e}, 5)):
+            clock[0] = 0.
+            def next_indication(timeout=1):
+                clock[0] += 1
+                return packet(others.get(clock[0], 0x0906))
+            modem.next_indication = next_indication
+            handled = []
+            with patch.object(data_call, 'SETTLE_QUIET', 3), patch.object(data_call, 'SETTLE_LIMIT', 20), \
+                    patch('data_call.time.monotonic', side_effect=lambda: clock[0]), patch('builtins.print'):
+                data_call.settle(modem, 'after allowing data', handled.append)
+            self.assertEqual((clock[0], len(handled)), (waited, waited))
+
     def test_existing_ownership_prevents_setup(self):
         self.state.write_text('{}')
         modem = Modem()

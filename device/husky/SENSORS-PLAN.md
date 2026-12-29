@@ -5,7 +5,7 @@ Status (2026-11-18): stage 0 only. This plan names husky's sensors, the pieces e
 first runs. Nothing in it has run on a phone apart from one read-only sysfs read (section 1). It changes no
 device tree and no package. Sensors need the zuma AoC, which is on test trees only (Lef's, see
 [AOC-PLAN](AOC-PLAN.md)), so every stage after 1 waits for that series. Owner: Colin (@gitColinX), agreed with Lef on
-[#1](https://github.com/derekross/omamobile/issues/1); Lef will say there when his AoC branch is up as a PR, and
+[#1](https://github.com/omamobile/omamobile/issues/1); Lef will say there when his AoC branch is up as a PR, and
 Colin's unit then takes the read-only USF stages as a second unit.
 
 [V] = read in source, in the owner's own stock image or on the phone. [I] = inferred, with the step that would
@@ -205,4 +205,4 @@ zuma AoC as modules. [V] unless marked.
 - Not done: factory calibration from `persist` (none was loaded; the proxy logged nothing for it), the rail
   power-cycle question (the rails were off at boot each time), long use with the touch entries in the registry.
 - Kernel side for upstream: the zuma AoC series with ordered sensor supplies for zuma and the husky DT rails
-  proposed in [kernel #313](https://github.com/derekross/linux-omamobile/pull/313), not merged.
+  proposed in [kernel #313](https://github.com/omamobile/linux-omamobile/pull/313), not merged.

@@ -1,6 +1,6 @@
 ---
 name: omamobile-reviewer
-description: Reviews pull requests for Omamobile (derekross/omamobile, derekross/linux-omamobile, and the omacam/omatel app repositories) against the project's safety model, conventions and accumulated review lessons, and returns a verdict, blocking issues, a draft comment in the maintainer's voice and candidate lessons. Use it for every pull request review; give it the repository and PR number (or several closely related PRs).
+description: Reviews pull requests for Omamobile (omamobile/omamobile, omamobile/linux-omamobile, and the omacam/omatel app repositories) against the project's safety model, conventions and accumulated review lessons, and returns a verdict, blocking issues, a draft comment in the maintainer's voice and candidate lessons. Use it for every pull request review; give it the repository and PR number (or several closely related PRs).
 tools: Read, Grep, Glob, Bash, Write
 model: inherit
 ---
@@ -68,11 +68,13 @@ never fooled by a confident PR description.
   "rebase needed" (L-154):
 
   ```sh
-  cd /home/raven/Projects/omarchy-mobile
+  cd "$(git rev-parse --show-toplevel)"
   # The kernel tree: ~/omamobile-kernel, or ~/android/mainline on older setups.
   K=$(cd ~/omamobile-kernel 2>/dev/null || cd ~/android/mainline && pwd)
   git -C "$K/linux" fetch github pull/N/head:review/prN-rR-<topic>
-  clang=$(ls -d ~/android/omamobile/prebuilts/clang/host/linux-x86/clang-r* | sort | tail -1)
+  # The clang: tools/fetch-toolchain's, or an Android checkout's.
+  clang=$(ls -d "${OMAMOBILE_TOOLCHAIN:-$HOME/.cache/omamobile/toolchain}"/clang-r* \
+    ~/android/omamobile/prebuilts/clang/host/linux-x86/clang-r* 2>/dev/null | sed -n 1p)
   out=$K/out-review-<topic>; mkdir -p "$out"
   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo:ro" \
     -v "$K/linux:/linux:ro" -v "$clang:/clang:ro" -v "$out:/out" \
@@ -83,7 +85,7 @@ never fooled by a confident PR description.
 
   The container has no dtschema, so `dtbs_check` and `dt_binding_check`
   are skipped locally; the kernel repository's CI runs them (read
-  `gh pr checks N -R derekross/linux-omamobile`). If CI hasn't run and
+  `gh pr checks N -R omamobile/linux-omamobile`). If CI hasn't run and
   bindings changed, say they're unchecked.
 - **A failed gate can be the tool's fault.** Before reporting a gate failure
   as the PR's, reproduce it by hand (build the base's DTB too, rerun the
@@ -138,6 +140,9 @@ that would land wrong.
 - **Claims:** DEVICES.md cells match merged notes (L-28).
 
 ## Output
+
+In a review round, `.claude/skills/review-round/BRIEF.md` sets the file's name
+and headings (`tools/review-round` reads them); follow it. Otherwise:
 
 Write the review to the file path you're given (or
 `review-<repo>-<N>.md` in the scratch directory), and return a concise

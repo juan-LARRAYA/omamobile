@@ -38,7 +38,7 @@ rate with a stand-in register writer that records what it writes; the
 writes that change with the rate become a rate table. The kernel's PHY
 driver needs this file for every camera.
 
-From the Pixel 9a's HAL (zumapro) the same pass writes zumapro-dcphy.bin
+From a Pixel 9a or Pixel 9 Pro XL HAL (zumapro) this pass writes zumapro-dcphy.bin
 in the same format, found automatically: there the HAL's CSIS PHY/link
 context is run once per rate and its PHY transaction recorded, with the
 receive equaliser at the HAL's defaults for a camera without a preset
@@ -49,12 +49,27 @@ Usage:
   tools/extract-camera-data --hal PATH/liblyric_hwl.so [-d DIR]
   tools/extract-camera-data --hal ... --sensor imx386|s5kgn1|s5k3j1|s5kgm5|imx712|s5kgn8|none [-o OUT]
       [--phy-output OUT | --no-phy] [--with-pd] [--list]
+  tools/extract-camera-data --hal ... --sensor imx858-uw|imx858-front|imx858-tele [-d DIR]
+  tools/extract-camera-data --hal ... --sensor s5kgnk [--quad-bayer] [-d DIR]
 The Pixel 9a's ultrawide, a Sony IMX712 (imx712-uw.bin), is found the same
 way as the Samsung parts (its driver's virtual table) and written as data
 file version 1; give it with --sensor imx712 --no-phy. Its main camera, a
 Samsung S5KGN8 (s5kgn8-main.bin, data file version 2), is found as the
 S5K3J1 is, through the settings object its driver holds: --sensor s5kgn8
 --no-phy.
+
+On Pixel 9 Pro XL, name each IMX858 separately. The two rear IMX858
+entries have identical mode lists in the checked HAL. The front sensor
+has its own initialization and crops. Only the ultrawide's Bayer order
+has been checked on hardware. Extracting data does not enable a camera.
+
+Its main camera, a Samsung S5KGNK (s5kgnk-main.bin, data file version 2),
+is found as the S5KGN8 is: --sensor s5kgnk --no-phy. The HAL's 50 MP
+modes read out the quad Bayer array as it is, 2x2 blocks of one colour,
+which whatever reads the frames has to remosaic; the file has only the
+binned modes unless --quad-bayer adds the full array (8160x6144). Checked
+against the camera HAL of CP4A.261105.040.A1 (liblyric_hwl.so sha256
+c44fc085...): four files and the PHY file.
 
 Without --sensor it writes all four sensors' files and the PHY file into
 DIR; install them in /usr/lib/firmware/omamobile/camera/.
@@ -701,6 +716,21 @@ SAMSUNG_PARTS = {
                    out="s5kgn8-main.bin",
                    reset=[(0xFCFC, 0x4000), (0x6010, 0x0001)],
                    rec=(1264, 0x148), link_rec=0x150, trios=3),
+    # The Pixel 9 Pro XL's main camera (stock sensor-boitata), model 0x08EF.
+    # Its settings object is built away from the driver, next to those of
+    # other cameras that the driver's selectors don't fit ("built"); its
+    # own has the most modes. The records are November's 1432 bytes with
+    # the link's raw10 throughput at 0x158. The HAL lists some sizes again
+    # at a lower link rate that the output PLL registers of the list don't
+    # give: those are left out ("link_optional"), and one of them names 60
+    # fps for 61.2 ("fps_tolerance"). The 8160-wide modes read out the
+    # 2x2 colour blocks of the quad Bayer array, which needs a remosaic:
+    # they are left out unless --quad-bayer asks for the full array.
+    # GRBG [V: the colour bars on the Pixel 9 Pro XL]
+    "s5kgnk": dict(chip=0x08EF, bayer=1, again=(0x20, 0x200), margin=16,
+                   out="s5kgnk-main.bin", reset=[], built=True,
+                   link_rec=0x158, trios=3, link_optional=True,
+                   fps_tolerance=40, quad_bayer_width=8000),
 }
 SAMSUNG_THIS_SIZE = 0x4000
 SAMSUNG_PAGE = 0xFCFC           # direct-access page; 0x4000 holds the CCS registers
@@ -735,7 +765,7 @@ def samsung_delegate(emu, fn):
     return ((w[1] >> 10) & 0xFFF) * 8, ((w[3] >> 10) & 0xFFF) * 8
 
 
-def samsung_providers(emu, near, holder_off):
+def samsung_providers(emu, near, holder_off, built=False):
     """Virtual tables of the settings objects handed to the driver's
     constructor: the constructor stores its argument at holder_off, and its
     callers allocate the 8-byte object just before ('mov w0, #8; bl
@@ -774,8 +804,8 @@ def samsung_providers(emu, near, holder_off):
                 continue
             page = adrp_page(words[j], text + 4 * j)
             found.append(page + ((add[0] >> 10) & 0xFFF) + 0x10)
-    if not found:
-        found = _samsung_providers_built(emu, words, text, ctors)
+    if not found or built:
+        found += _samsung_providers_built(emu, words, text, ctors)
     return sorted(set(found))
 
 
@@ -919,7 +949,7 @@ def samsung_ccs(regs, page=SAMSUNG_CCS_PAGE):
     return view, page
 
 
-def samsung_candidates(emu, chip, rec_size=SAMSUNG_REC_SIZE, name=None):
+def samsung_candidates(emu, chip, rec_size=SAMSUNG_REC_SIZE, name=None, built=False):
     """(init, [(record address, mode list)], stride) per driver variant."""
     fn = samsung_model_fn(emu, chip)
     tables = gn1_vtables(emu, fn)
@@ -934,7 +964,7 @@ def samsung_candidates(emu, chip, rec_size=SAMSUNG_REC_SIZE, name=None):
         calls, out = [], []
         if di and dm and di[0] == dm[0]:
             if di[0] not in providers:
-                providers[di[0]] = samsung_providers(emu, fn, di[0])
+                providers[di[0]] = samsung_providers(emu, fn, di[0], built)
             for pvt in providers[di[0]]:
                 obj = emu._alloc(64)
                 emu.uc.mem_write(obj, struct.pack("<Q", pvt))
@@ -990,7 +1020,7 @@ def samsung_mode_info(emu, init, rec, regs, part=None):
         return None
     pixel_rate = struct.unpack("<I", emu.read(rec + pr_off, 4))[0]
     fps = pixel_rate / (fll * llp)
-    if not 5 <= fps <= 480:
+    if not 5 <= fps <= 500:
         die(f"mode {w}x{h}: pixel rate {pixel_rate} gives {fps:.1f} fps: "
             "unknown HAL version")
     rate_hz = EXCK_HZ * mult // pre // post
@@ -998,7 +1028,8 @@ def samsung_mode_info(emu, init, rec, regs, part=None):
         # the record's first words: its minimum and maximum frame rate
         # (floats) and its output size [HAL layout]
         _, max_fps, rw, rh = struct.unpack("<ffII", emu.read(rec, 16))
-        if (rw, rh) != (w, h) or not abs(max_fps - fps) <= fps / 200:
+        if (rw, rh) != (w, h) or \
+                not abs(max_fps - fps) <= fps / p.get("fps_tolerance", 200):
             die(f"mode {w}x{h}: the record says {rw}x{rh} at {max_fps:.2f} fps, "
                 f"the registers {fps:.2f}: unknown HAL version")
     if "link_rec" in p:
@@ -1009,6 +1040,10 @@ def samsung_mode_info(emu, init, rec, regs, part=None):
                 rate_hz *= k
                 break
         else:
+            if p.get("link_optional"):
+                print(f"  left out: {w}x{h} at {fps:.1f} fps, whose record's link "
+                      f"({sym / 1e6:.1f} Msps a trio) the output PLL doesn't give")
+                return None
             die(f"mode {w}x{h}: the record's link ({sym / 1e6:.1f} Msps a trio) "
                 f"doesn't match the output PLL ({rate_hz / 1e6:.1f} MHz): "
                 "unknown HAL version")
@@ -1020,7 +1055,7 @@ def build_samsung(hal, part):
     p = SAMSUNG_PARTS[part]
     emu = Emu(hal)
     cands = samsung_candidates(emu, p["chip"], p.get("rec", (SAMSUNG_REC_SIZE,))[0],
-                               part.upper())
+                               part.upper(), p.get("built", False))
     cands = [c for c in cands if len(c[0]) >= 100]
     if not cands:
         die(f"{part}: init and mode lists not found")
@@ -1144,6 +1179,73 @@ def build_imx712(hal):
         modes.append((info, regs))
     if not modes:
         die("IMX712 mode lists without standard geometry registers")
+    return init, samsung_dedupe(modes)
+
+
+# --- Sony IMX858 (Pixel 9 Pro XL) -------------------------------------------
+
+IMX858_CHIP_ID = 0x0858
+# HAL c44fc085: two matching taotie tables and one taotie_front table.
+# Select by the largest readout, never by the order of the virtual tables.
+IMX858_SIZE = {"uw": (4032, 3024), "tele": (4032, 3024), "front": (3840, 2736)}
+
+
+def imx858_regs(rows):
+    # Version 1 holds only 8-bit writes, without a delay field.
+    if not rows or any(v > 0xff or delay for _, v, delay in rows):
+        die("IMX858: expected a list of 8-bit writes without delays")
+    return [(r, v) for r, v, _ in rows]
+
+
+def imx858_mode(emu, rec, init, regs):
+    rd = regs_dict(init)
+    rd.update(regs)
+    info = mode_info(list(rd.items()))
+    if not info or tuple(rd.get(r) for r in range(0x0111, 0x0115)) != (3, 10, 10, 2):
+        die("IMX858: expected CCS timing and RAW10 on three C-PHY trios")
+    # The ultrawide reads RGGB. Use that phase for the same chip without
+    # flips or odd sensor/digital crop offsets on the other modules [I].
+    if rd.get(0x0101, 0) & 3 or any(r16(rd, r) & 1 for r in (0x0344, 0x0346, 0x0408, 0x040a)):
+        die("IMX858: a flip or crop could change the Bayer order")
+    _, fps, w, h = struct.unpack("<ffII", emu.read(rec, 16))
+    # Nominal 60 fps includes a 60.825 fps mode on the front camera.
+    if (w, h) != (info["width"], info["height"]) or not abs(info["fps"] - fps) <= fps * 0.02:
+        die("IMX858: mode geometry or frame rate disagrees with the HAL")
+    pixel_rate, throughput = struct.unpack("<I4xI", emu.read(rec + SAMSUNG_REC_PIXEL_RATE, 12))
+    # The second PLL runs at the symbol rate per trio. C-PHY encodes
+    # 16 bits in 7 symbols. Compare both rates to the rounded HAL fields.
+    symbols = throughput * 10 * 7 / (16 * 3)
+    if (abs(pixel_rate - info["pixel_rate"]) > pixel_rate / 1000 or
+            abs(symbols - 2 * info["link_freq"]) > symbols / 1000):
+        die("IMX858: PLL rates disagree with the HAL")
+    return info
+
+
+def imx858_select(emu, candidates, camera):
+    chosen = None
+    matches = 0
+    for init, records, stride in candidates:
+        if stride != SAMSUNG_NOVEMBER_REC_SIZE or not records:
+            die("IMX858: unknown mode record layout")
+        init = imx858_regs(init)
+        modes = []
+        for rec, rows in records:
+            regs = imx858_regs(rows)
+            modes.append((imx858_mode(emu, rec, init, regs), regs))
+        largest = max((i for i, _ in modes), key=lambda i: i["width"] * i["height"])
+        if (largest["width"], largest["height"]) != IMX858_SIZE[camera]:
+            continue
+        # Compare every write, even for repeated sizes, before discarding
+        # alternate frame rates. A different rear table needs identification.
+        if chosen is not None and chosen != (init, modes):
+            die(f"IMX858 {camera}: multiple different tables for the same size")
+        chosen = init, modes
+        matches += 1
+    if chosen is None:
+        die(f"IMX858 {camera}: no matching table")
+    if camera == "tele" and matches < 2:
+        die("IMX858 tele: a single rear table could be the ultrawide alone")
+    init, modes = chosen
     return init, samsung_dedupe(modes)
 
 
@@ -1468,18 +1570,39 @@ def _ldst_imm(w):
     return None
 
 
-def _cbz_target(w, pc):
-    imm = (w >> 5) & 0x7FFFF
-    if imm & 0x40000:
-        imm -= 0x80000
+def _zero_target(w, pc, rt, allow_bit0=False):
+    """Target of cbz wN or, for the C-PHY flag, tbz wN, #0."""
+    if w & 0xFF00001F == 0x34000000 | rt:
+        bits = 19
+    elif allow_bit0 and w & 0xFFF8001F == 0x36000000 | rt:
+        bits = 14
+    else:
+        return None
+    imm = (w >> 5) & ((1 << bits) - 1)
+    if imm & (1 << (bits - 1)):
+        imm -= 1 << bits
     return pc + 4 * imm
+
+
+def zp_fields(loads):
+    """Offsets of the link fields and the board flag in this HAL.
+    The Pro XL's link fields moved together, the flag independently."""
+    fields = (("ldrw", ZP_LINK), ("ldrx", ZP_RATE), ("ldrb", ZP_CPHY),
+              ("ldrb", ZP_CTLE_EN), ("ldrx", ZP_PHY_BASE), ("ldrx", ZP_LINK_BASE),
+              ("ldrx", ZP_DEVICE))
+    matches = [(shift, flag) for shift, flag in ((0, ZP_ZUMAPRO), (0x58, 0x6d0))
+               if ("ldrb", 19, flag) in loads and
+               all((kind, 19, off + shift) in loads for kind, off in fields)]
+    if len(matches) != 1:
+        die("zumapro PHY function: missing or ambiguous object layout: unknown HAL version")
+    return matches[0]
 
 
 def zp_locate(emu):
     """The PHY/link setup function (it reads both settle debug properties)
     and the CTLE defaults block of the caller (it ends where the caller
     logs " Disable Rx CTLE settings"). Returns (fn, end, frag, frag_end,
-    frag_base_reg, cfg_delta)."""
+    frag_base_reg, cfg_delta, field_shift, platform_offset)."""
     fns = [{find_function_start(emu, a) for a in str_xrefs(emu, p)} - {None}
            for p in (ZP_SETTLE_PROP, ZP_SETTLE_PROP2)]
     both = fns[0] & fns[1]
@@ -1493,14 +1616,10 @@ def zp_locate(emu):
         ld = _ldst_imm(struct.unpack_from("<I", emu.data, a)[0])
         if ld and ld[1] == 19:
             loads.add(ld[:3])
-    need = {("ldrw", 19, ZP_LINK), ("ldrx", 19, ZP_RATE), ("ldrb", 19, ZP_CPHY),
-            ("ldrb", 19, ZP_CTLE_EN), ("ldrx", 19, ZP_PHY_BASE),
-            ("ldrx", 19, ZP_LINK_BASE), ("ldrx", 19, ZP_DEVICE),
-            ("ldrb", 19, ZP_ZUMAPRO)}
-    if not need <= loads:
-        die("zumapro PHY function: its object layout differs: unknown HAL version")
+    shift, flag = zp_fields(loads)
     # The caller's defaults: ldrb wE, [xR, #en]; ldrb wC, [xR, #cphy];
-    # cbz wE, T; cbz wC, T; T clears the enable ("str wzr, [xR, #en]").
+    # cbz wE, T; cbz wC, T (or tbz wC, #0, T on the Pro XL).
+    # T clears the enable ("str wzr, [xR, #en]").
     xr = str_xrefs(emu, ZP_CTLE_OFF_LOG)
     found = []
     for x in xr:
@@ -1509,11 +1628,9 @@ def zp_locate(emu):
             l1, l2 = _ldst_imm(w[0]), _ldst_imm(w[1])
             if not (l1 and l2 and l1[0] == l2[0] == "ldrb" and l1[1] == l2[1]):
                 continue
-            if w[2] & 0xFF00001F != 0x34000000 | l1[3] or \
-                    w[3] & 0xFF00001F != 0x34000000 | l2[3]:
-                continue
-            t2, t3 = _cbz_target(w[2], a + 8), _cbz_target(w[3], a + 12)
-            if t2 != t3 or not a < t2 < x:
+            t2 = _zero_target(w[2], a + 8, l1[3])
+            t3 = _zero_target(w[3], a + 12, l2[3], allow_bit0=True)
+            if t2 is None or t2 != t3 or not a < t2 < x:
                 continue
             clear = 0xB9000000 | ((l1[2] // 4) << 10) | (l1[1] << 5) | 31
             if clear not in struct.unpack_from("<8I", emu.data, t2):
@@ -1525,14 +1642,14 @@ def zp_locate(emu):
     frag, frag_end, reg, en, cphy = found[0]
     if en - cphy != ZP_CTLE_EN - ZP_CPHY:
         die("zumapro CTLE defaults: the caller's layout differs: unknown HAL version")
-    return fn, end, frag, frag_end, reg, cphy - ZP_CPHY
+    return fn, end, frag, frag_end, reg, cphy - ZP_CPHY - shift, shift, flag
 
 
 class ZumaproPhy:
     def __init__(self, emu):
         self.emu = emu
         (self.fn, self.end, self.frag, self.frag_end, self.frag_reg,
-         self.delta) = zp_locate(emu)
+         self.delta, self.shift, self.flag) = zp_locate(emu)
         gn1_run_initialisers(emu, self.fn)      # the links' lane tables
         self.cfg = emu._alloc(ZP_OBJ_SIZE + self.delta)
         self.obj = self.cfg + self.delta
@@ -1564,6 +1681,17 @@ class ZumaproPhy:
             uc.emu_stop()                        # the PHY transaction is submitted
             self.done = True
             return
+        # The Pro XL adds a write with a register descriptor in x2 and
+        # a 32-bit value in w3, instead of passing a full entry in x1.
+        if self.shift:
+            if not self.started or x1 != 1:
+                return
+            desc = uc.mem_read(uc.reg_read(A.UC_ARM64_REG_X2), 48)
+            width, _, length, off, block = struct.unpack_from("<5Q", desc, 8)
+            if width != 4 or block != 1 or not 0 < length < 64 or off % 4:
+                die("zumapro PHY: unrecognized register descriptor")
+            self.entries.append((off, uc.reg_read(A.UC_ARM64_REG_X3) & 0xffffffff))
+            return
         try:
             e = bytes(uc.mem_read(x1, 40))
         except unicorn.UcError:
@@ -1581,21 +1709,22 @@ class ZumaproPhy:
         clears it on D-PHY."""
         emu, uc = self.emu, self.emu.uc
         uc.mem_write(self.cfg, bytes(ZP_OBJ_SIZE + self.delta))
-        uc.mem_write(self.obj + ZP_CPHY, bytes([kind == DCPHY_CPHY]))
+        fields = self.obj + self.shift
+        uc.mem_write(fields + ZP_CPHY, bytes([kind == DCPHY_CPHY]))
         if ctle and kind == DCPHY_CPHY:
-            uc.mem_write(self.obj + ZP_CTLE_EN, b"\1")
+            uc.mem_write(fields + ZP_CTLE_EN, b"\1")
             for off, v in zip(ZP_CTLE_FIELDS, ctle):
-                uc.mem_write(self.obj + off, struct.pack("<IB", v, 1))   # optional<u32>
+                uc.mem_write(fields + off, struct.pack("<IB", v, 1))   # optional<u32>
         else:
             # the caller's defaults with no CTLE preset for the camera
             uc.reg_write(A.UC_ARM64_REG_X0 + self.frag_reg, self.cfg)
             uc.reg_write(A.UC_ARM64_REG_SP, STACK_BASE + STACK_SIZE - 0x1000)
             uc.emu_start(self.frag, self.frag_end, count=10_000)
-        uc.mem_write(self.obj + ZP_LINK, struct.pack("<ii", link, lanes))
-        uc.mem_write(self.obj + ZP_RATE, struct.pack("<q", rate * 1_000_000))
-        uc.mem_write(self.obj + ZP_LINK_BASE, struct.pack("<QQ", ZP_LINK_STAND_IN, 0))
-        uc.mem_write(self.obj + ZP_DEVICE, struct.pack("<Q", self.dev))
-        uc.mem_write(self.obj + ZP_ZUMAPRO, b"\1")
+        uc.mem_write(fields + ZP_LINK, struct.pack("<ii", link, lanes))
+        uc.mem_write(fields + ZP_RATE, struct.pack("<q", rate * 1_000_000))
+        uc.mem_write(fields + ZP_LINK_BASE, struct.pack("<QQ", ZP_LINK_STAND_IN, 0))
+        uc.mem_write(fields + ZP_DEVICE, struct.pack("<Q", self.dev))
+        uc.mem_write(self.obj + self.flag, b"\1")
         uc.reg_write(A.UC_ARM64_REG_X8, emu._alloc(0x40))
         self.entries, self.started, self.done = [], False, False
         emu.call(self.fn, self.obj)
@@ -1851,10 +1980,23 @@ def run_s5kgn1(hal, args, out):
         print(f"wrote {out}: install as {FW_DIR}/s5kgn1-main.bin")
 
 
+def samsung_quad_bayer(modes, width, full):
+    """Without full, the modes narrower than width (the binned ones). With
+    it, also the largest of the others: the whole array, read out as 2x2
+    blocks of one colour."""
+    binned = [m for m in modes if m[0]["width"] < width]
+    rest = [m for m in modes if m[0]["width"] >= width]
+    if not full or not rest:
+        return binned
+    return binned + [max(rest, key=lambda m: m[0]["width"] * m[0]["height"])]
+
+
 def run_samsung(hal, args, out, part):
     p = SAMSUNG_PARTS[part]
     init, modes, _, _ = build_samsung(hal, part)
     modes = samsung_dedupe(modes)
+    if "quad_bayer_width" in p:
+        modes = samsung_quad_bayer(modes, p["quad_bayer_width"], args.quad_bayer)
     print(f"{part.upper()} init: {len(init)} register writes")
     for info, regs, _ in modes:
         # [I] D-PHY: the output PLL is the lane bit rate; C-PHY: the trio
@@ -1945,16 +2087,34 @@ def run_lynx(hal, args, out):
         print(f"wrote {out}")
 
 
+def run_imx858(hal, args, out, camera):
+    emu = Emu(hal)
+    candidates = samsung_candidates(emu, IMX858_CHIP_ID, name="IMX858")
+    init, modes = imx858_select(emu, candidates, camera)
+    print(f"IMX858 {camera}: {len(init)} init writes, RGGB"
+          + (" (inferred)" if camera != "uw" else ""))
+    for info, regs in modes:
+        print(f"  mode {info['width']}x{info['height']}: {len(regs)} writes, "
+              f"{info['fps']:.1f} fps, link {info['link_freq']} Hz on 3 C-PHY trios")
+    if not args.list:
+        write_fw(out, init, modes, IMX858_CHIP_ID, bayer=0)
+        print(f"wrote {out}: install as {FW_DIR}/imx858-{camera}.bin")
+
+
 SENSORS = {
     "imx386": ("imx386-uw.bin", run_imx386),
     "s5kgn1": ("s5kgn1-main.bin", run_s5kgn1),
     "s5k3j1": ("s5k3j1-front.bin", lambda h, a, o: run_samsung(h, a, o, "s5k3j1")),
     "s5kgm5": ("s5kgm5-tele.bin", lambda h, a, o: run_samsung(h, a, o, "s5kgm5")),
     "s5kgn8": ("s5kgn8-main.bin", lambda h, a, o: run_samsung(h, a, o, "s5kgn8")),
+    "s5kgnk": ("s5kgnk-main.bin", lambda h, a, o: run_samsung(h, a, o, "s5kgnk")),
 
     "imx712": ("imx712-uw.bin", run_imx712),
     "lynx-imx712": ("lynx-imx712.bin", run_lynx),
     "lynx-imx787": ("lynx-imx787.bin", run_lynx),
+    "imx858-uw": ("imx858-uw.bin", lambda h, a, o: run_imx858(h, a, o, "uw")),
+    "imx858-front": ("imx858-front.bin", lambda h, a, o: run_imx858(h, a, o, "front")),
+    "imx858-tele": ("imx858-tele.bin", lambda h, a, o: run_imx858(h, a, o, "tele")),
 }
 # The Pixel 7 Pro's four; the Pixel 9a's are named one at a time.
 ALL_SENSORS = ("imx386", "s5kgn1", "s5k3j1", "s5kgm5")
@@ -1972,14 +2132,16 @@ def main():
                     "s5kgm5 (telephoto) or all (default: those four, the Pixel 7 "
                     "Pro); imx712 and s5kgn8 are the Pixel 9a ultrawide and "
                     "main cameras; lynx-imx712 and lynx-imx787 are the Pixel 7a "
-                    "front/ultrawide and main cameras; none writes only "
+                    "front/ultrawide and main cameras; imx858-uw, imx858-front "
+                    "and imx858-tele are for Pixel 9 Pro XL, and s5kgnk is its "
+                    "main camera; none writes only "
                     "the DC-PHY file")
     ap.add_argument("-o", "--output", help="the sensor's data file (one sensor only)")
     ap.add_argument("-d", "--dir", default=".",
                     help="where the files go (default: the current directory)")
     ap.add_argument("--phy-output",
                     help="the DC-PHY settings file (default DIR/gs201-dcphy.bin, "
-                    "or DIR/zumapro-dcphy.bin from a Pixel 9a HAL)")
+                    "or DIR/zumapro-dcphy.bin from a Pixel 9a or 9 Pro XL HAL)")
     ap.add_argument("--no-phy", action="store_true", help="don't write the DC-PHY file")
     ap.add_argument("--phy-camera", metavar="POSITION/LENS",
                     help="zumapro: the DC-PHY file for one camera with its receive "
@@ -1990,6 +2152,10 @@ def main():
                     "the APEX with --apex)")
     ap.add_argument("--with-pd", action="store_true",
                     help="imx386: the init settings with phase detection on (default off)")
+    ap.add_argument("--quad-bayer", action="store_true",
+                    help="s5kgnk: also the 50 MP full-array mode, which reads out "
+                    "2x2 blocks of one colour and needs a remosaic (default: "
+                    "the binned modes only)")
     ap.add_argument("--list", action="store_true", help="only print what was found")
     args = ap.parse_args()
     os.makedirs(args.dir, exist_ok=True)

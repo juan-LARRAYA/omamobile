@@ -2,7 +2,7 @@
 
 Omamobile's Phone app
 ([TELEPHONY-APPS-PLAN](../../docs/TELEPHONY-APPS-PLAN.md) T6/T7, §10.1b), in
-its own repository, [omaphone](https://github.com/derekross/omaphone)
+its own repository, [omaphone](https://github.com/omamobile/omaphone)
 (GPL-3.0-or-later). This package builds a pinned release from it.
 
 - It depends on `omatel-agent` ([packages/omatel](../omatel)), the
@@ -21,7 +21,7 @@ its own repository, [omaphone](https://github.com/derekross/omaphone)
    `Cargo.lock` names must be pushed too.
 2. Set `pkgver` here.
 3. Put the sha256 of GitHub's tarball in `sha256sums`:
-   `curl -sL https://github.com/derekross/omaphone/archive/refs/tags/vX.Y.Z.tar.gz | sha256sum`.
+   `curl -sL https://github.com/omamobile/omaphone/archive/refs/tags/vX.Y.Z.tar.gz | sha256sum`.
 4. Run `tools/build-packages packages/omaphone`.
 
 ## Build

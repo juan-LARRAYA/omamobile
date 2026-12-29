@@ -22,6 +22,16 @@ test("no modem stack: the page says so and nothing else", () => {
   assert.strictEqual(M.view({ installed: true, running: false }).state, "off")
 })
 
+test("an answer that can't be read is not a missing modem", () => {
+  for (const text of ["", "Traceback (most recent call last):", "null", "[]", "{}", undefined]) {
+    const v = M.view(M.statusFrom(text))
+    assert.strictEqual(v.state, "error", String(text))
+    assert.ok(v.body.indexOf("installed") < 0)
+  }
+  assert.strictEqual(M.view(M.statusFrom('{"installed": false}')).state, "none")
+  assert.strictEqual(M.view(M.statusFrom(JSON.stringify(ready()))).state, "ready")
+})
+
 test("modem switch: hidden without the helper, states and restarts", () => {
   assert.strictEqual(M.view(ready()).modem.shown, false)
   const sw = (o) => Object.assign({ available: true, enabled: true, running: true, started: true, provisioned: true,

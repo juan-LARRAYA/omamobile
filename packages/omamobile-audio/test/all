@@ -449,7 +449,10 @@ rc=0; sp mics --retry > "$r/out" 2>&1 || rc=$?
 pass "mics: fails cleanly without a card, honours the hang marker, --retry clears it"
 
 u=systemd/omamobile-audio-mics.service
-grep -qx 'Conflicts=omamobile-speaker-protection.service' $u || fail "the mics unit conflicts with protection"
+# With both enabled, systemd starts the unit that has the Conflicts= and drops
+# the other before any condition is checked, so protection must be the one
+! grep -q '^Conflicts=' $u && grep -qx 'Conflicts=omamobile-audio-mics.service' systemd/omamobile-speaker-protection.service ||
+  fail "protection conflicts with the mics unit, not the other way round"
 grep -qx 'ConditionPathExists=!/etc/systemd/system/multi-user.target.wants/omamobile-speaker-protection.service' $u || fail "the mics unit stands down once protection is enabled"
 grep -qx 'ConditionPathExists=!/usr/lib/systemd/system/multi-user.target.wants/omamobile-speaker-protection.service' $u || fail "the mics unit stands down once a device package enables protection"
 grep -qx 'Before=omamobile-speaker-protection.service' $u || fail "the mics unit's mute on stop finishes before protection starts"
@@ -943,7 +946,10 @@ pass "earpiece watchdog: the top within 737/6 through ASP, the bottom muted, no 
 media; run e-raven; : > "$r/cset.log"
 rc=0; prep=(OMAMOBILE_SPK_STAGE=media OMAMOBILE_SPK_SYSTEM=raven); sp earpiece on > "$r/ear.out" 2>&1 || rc=$?; prep=()
 ((rc == 1)) && [[ ! -s $r/cset.log ]] && grep -c 'no earpiece check for raven' "$r/ear.out" >/dev/null || { cat "$r/ear.out" >&2; fail "earpiece on is refused on raven (no C9k there yet), nothing written"; }
-pass "earpiece on only where C9k passed (cheetah)"
+media; run e-panther
+rc=0; prep=(OMAMOBILE_SPK_STAGE=media OMAMOBILE_SPK_SYSTEM=panther); sp earpiece on > "$r/ear.out" 2>&1 || rc=$?; prep=()
+! grep -c 'no earpiece check' "$r/ear.out" >/dev/null || { cat "$r/ear.out" >&2; fail "earpiece on is not refused on panther for want of a C9k run (panther AUDIO-PLAN P6)"; }
+pass "earpiece on only where C9k passed (cheetah, panther)"
 
 # omamobile-speaker-protection earpiece on|off with a live watchdog
 bgwatch() {

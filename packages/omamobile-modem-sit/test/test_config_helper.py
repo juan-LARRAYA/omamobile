@@ -40,7 +40,7 @@ class ConfigHelperTests(unittest.TestCase):
         before = self.conf.read_text()
         result = self.run_helper('set', 'apn', 'internet.example')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), dict(apn='internet.example', attach_apn='auto', roaming=True))
+        self.assertEqual(json.loads(result.stdout), dict(apn='internet.example', attach_apn='auto', roaming=True, data=True))
         after = self.conf.read_text()
         self.assertEqual(self.parsed()['network']['apn'], 'internet.example')
         self.assertEqual(self.parsed()['network']['ims_apn'], 'auto')
@@ -60,10 +60,20 @@ class ConfigHelperTests(unittest.TestCase):
         self.run_helper('set', 'roaming', 'on')
         self.assertEqual(self.parsed()['data']['roaming'], 'yes')
 
+    def test_data(self):
+        self.assertFalse(data_network.switched_off(str(self.conf)))
+        self.assertEqual(self.run_helper('set', 'data', 'off').returncode, 0)
+        self.assertEqual(self.parsed()['data']['enabled'], 'no')
+        self.assertEqual(json.loads(self.run_helper('get').stdout)['data'], False)
+        self.assertTrue(data_network.switched_off(str(self.conf)))
+        self.assertEqual(self.parsed()['data']['roaming'], 'yes')
+        self.run_helper('set', 'data', 'on')
+        self.assertFalse(data_network.switched_off(str(self.conf)))
+
     def test_refuses_anything_but_a_plain_value(self):
         before = self.conf.read_text()
         for args in (('set', 'apn', 'bad apn'), ('set', 'apn', 'x\n[control]\ngroup = users'),
-                     ('set', 'apn', 'a' * 100), ('set', 'apn', ''), ('set', 'roaming', 'maybe'),
+                     ('set', 'apn', 'a' * 100), ('set', 'apn', ''), ('set', 'roaming', 'maybe'), ('set', 'data', 'maybe'),
                      ('set', 'group', 'users'), ('set', 'apn'), ()):
             self.assertNotEqual(self.run_helper(*args).returncode, 0, args)
         self.assertEqual(self.conf.read_text(), before)

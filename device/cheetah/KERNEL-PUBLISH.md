@@ -310,7 +310,7 @@ tools/publish-kernel                         # defaults: branch omamobile, tag v
 
 `tools/publish-kernel` replays the 123 commits on the squashed v7.3-rc6
 base in a throwaway worktree, checks the tree matches `omamobile`, and
-force-pushes `publish/omamobile` to `github.com/derekross/linux-omamobile`.
+force-pushes `publish/omamobile` to `github.com/omamobile/linux-omamobile`.
 Pass: "Published omamobile (123 commits on v7.3-rc6)". Rollback: the
 previous published head is `publish/omamobile` before the run
 (`056bfe463`); `git push --force <remote> 056bfe463:refs/heads/omamobile`

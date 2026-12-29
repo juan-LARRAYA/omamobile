@@ -62,6 +62,13 @@ if command -v systemd-analyze >/dev/null; then
     && fail "systemd-analyze verify"
 fi
 pass "install stages the module cleanup, its timer's wants link and the drop-in for Arch's"
+n=$t/stage/usr/lib/systemd/network/20-usb-gadget.network.d/10-omamobile.conf
+[[ $(grep -v '^#' "$n") == $'[Link]\nRequiredForOnline=no' ]] || fail "usb0 isn't required for the phone to be online"
+# the drop-in only counts under the name the device packages use
+for f in ../omamobile-device-*/vendor/systemd/network/*usb* ../omamobile-device-*/*usb*.network; do
+  [[ ! -e $f || ${f##*/} == 20-usb-gadget.network ]] || fail "the usb0 drop-in misses $f"
+done
+pass "an unplugged usb0 doesn't mark the phone offline"
 bash test/modules-cleanup.sh || fail "modules-cleanup"
 bash test/zram.sh || fail "zram drop-in"
 bash test/firmware.sh || fail "rtl_nic firmware"
@@ -106,8 +113,12 @@ if [[ -n $pkg ]] && command -v bsdtar >/dev/null; then
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/launch-shell-env.sh || fail "launch-shell-env"
   # Patch 0037 run against the real stranded-lock helper, with real processes.
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/stranded-lock.sh || fail "stranded-lock"
+  # Patch 0052 run against the real omarchy-migrate, with harmless migrations.
+  bsdtar -xf "$pkg" -C "$t/omarchy-pkg" usr/bin/omarchy-migrate
+  OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/migrate-notice.sh || fail "migrate-notice"
 else
   bash test/lock-pam.sh || fail "lock-pam"
+  pass "migrations keep the phone's holds outside an update (0052) # SKIP no omarchy package or bsdtar"
   pass "lock-pam against the real omarchy-apply-lock # SKIP no omarchy package or bsdtar"
   pass "the sleep lock turns the display off (0021) # SKIP no omarchy package or bsdtar"
   pass "the shell's device environment (0034) # SKIP no omarchy package or bsdtar"

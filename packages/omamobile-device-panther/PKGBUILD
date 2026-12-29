@@ -3,12 +3,14 @@
 pkgname=omamobile-device-panther
 pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
-pkgdesc="Omamobile support for the Google Pixel 7 (panther): storage guard, USB networking, GPU, haptics, suspend-to-idle, USB after a replug, display brightness, Wi-Fi, charging"
+pkgdesc="Omamobile support for the Google Pixel 7 (panther): storage guard, USB networking, GPU, haptics, suspend-to-idle, USB after a replug, display brightness, Wi-Fi, Bluetooth, charging"
 arch=(aarch64)
-url="https://github.com/derekross/omamobile"
+url="https://github.com/omamobile/omamobile"
 license=(MIT)
 depends=(bash systemd omamobile-keyring i2c-tools 'omamobile-audio>=0.5.16')
-provides=(omamobile-device)
+# The modem and SIT policies (omamobile-modem, omamobile-modem-sit): the
+# 7 Pro's blacklists, sitd drop-in and defaults; no boot target.
+provides=(omamobile-device omamobile-modem-policy omamobile-sitd-policy)
 conflicts=(omamobile-device)
 backup=(etc/pacman.d/omamobile-mirrorlist)
 install=omamobile-device-panther.install

@@ -443,7 +443,7 @@ The owner's guess holds: **camera, phone and messages are the only apps to write
 
 ### 9.1 One repository, two apps, shared crates
 
-**Superseded (0.2.0, the owner's request):** one repository per app. `omatel` keeps the shared crates and `omatel-agent`; [omaphone](https://github.com/derekross/omaphone) and [omamessages](https://github.com/derekross/omamessages) were split out of it with their history and use omatel's crates as git dependencies pinned to an omatel release tag (in their `Cargo.lock`). The layout below is the original design.
+**Superseded (0.2.0, the owner's request):** one repository per app. `omatel` keeps the shared crates and `omatel-agent`; [omaphone](https://github.com/omamobile/omaphone) and [omamessages](https://github.com/omamobile/omamessages) were split out of it with their history and use omatel's crates as git dependencies pinned to an omatel release tag (in their `Cargo.lock`). The layout below is the original design.
 
 Working names as the owner gave them, shown as **"Phone"** and **"Messages"**. One repository, because the two apps share most of their non-UI code and are released together (Q1):
 

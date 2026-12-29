@@ -1,0 +1,127 @@
+# Lock: a "holdFingerprint" IPC call that rests the fingerprint reader while a
+# call rings. The swipe that answers on the lock screen crosses the sensor on
+# some phones (the Pixel 7a), so answering started a fingerprint attempt.
+#
+# The display stays lit meanwhile too: a call lit it once, and the lock's own
+# timer blanked it again after 10 s, still ringing.
+#
+# omamobile-shell's call card asks again every second. Each request lasts 5 s,
+# so a card that dies can't leave the reader off; the PIN or password always
+# works.
+#
+# Against Omarchy 4.5.0 (4.5.0-3), after 0039.
+
+diff --git i/shell/plugins/lock/Service.qml w/shell/plugins/lock/Service.qml
+--- i/shell/plugins/lock/Service.qml
++++ w/shell/plugins/lock/Service.qml
+@@ -36,6 +36,8 @@
+   // While the lock has the displays off no new attempt starts, so the reader
+   // isn't held awake all night; any wake starts it again.
+   property bool fingerprintPaused: false
++  // Held off while a call rings: the swipe that answers it crosses the sensor.
++  property bool fingerprintHeld: false
+   // The sleep watch is stopped while paused, so a sleep seen after the
+   // pre-suspend lock request is marked here instead.
+   property bool fingerprintSleptWhilePaused: false
+@@ -209,6 +211,8 @@
+     fingerprintResumedAtMs = 0
+     fingerprintProbeStreak = 0
+     fingerprintPaused = false
++    fingerprintHeld = false
++    fingerprintHoldTimer.stop()
+     fingerprintSleptWhilePaused = false
+     fingerprintRecheckTimer.stop()
+     fingerprintRetryTimer.stop()
+@@ -267,6 +271,24 @@
+     nudgeFingerprint()
+   }
+ 
++  // Asked for again every second while a call rings. The hold ends by itself, so
++  // a call card that dies can't leave the reader off; the password always works.
++  function holdFingerprint() {
++    fingerprintHoldTimer.restart()
++    if (fingerprintHeld) return
++    fingerprintHeld = true
++    fingerprintRetryTimer.stop()
++    // abort() gives no completion signal; settle the attempt here.
++    if (fingerprintPam.active) fingerprintPam.abort()
++    settleFingerprintAttempt()
++  }
++
++  function releaseFingerprint() {
++    if (!fingerprintHeld) return
++    fingerprintHeld = false
++    if (lockRequested && fingerprintConfigured && !fingerprintAuthenticating) armFingerprintRetry(Math.max(FingerprintModel.MATCH_RETRY_MS, fingerprintRetryDueMs - Date.now()))
++  }
++
+   // An attempt already running is left to finish under its own timeouts, so
+   // a slow claim still completes; only the next one waits for a wake.
+   function pauseFingerprint() {
+@@ -289,7 +311,7 @@
+     } else {
+       fingerprintRetryTimer.interval = Math.max(FingerprintModel.MATCH_RETRY_MS, fingerprintRetryDueMs - Date.now())
+     }
+-    if (lockRequested && fingerprintConfigured && !fingerprintAuthenticating) fingerprintRetryTimer.restart()
++    if (lockRequested && fingerprintConfigured && !fingerprintAuthenticating && !fingerprintHeld) fingerprintRetryTimer.restart()
+   }
+ 
+   // A resume can light the panel with no input to wake the lock, so after a
+@@ -330,7 +352,7 @@
+     fingerprintRetryTimer.interval = delayMs
+     fingerprintRetryBackoffMs = delayMs
+     fingerprintRetryDueMs = Date.now() + delayMs
+-    if (!fingerprintPaused) fingerprintRetryTimer.restart()
++    if (!fingerprintPaused && !fingerprintHeld) fingerprintRetryTimer.restart()
+   }
+ 
+   // Reset pre-sleep failures while the resume hook restarts fprintd.
+@@ -400,7 +422,7 @@
+   }
+ 
+   function startFingerprint() {
+-    if (!lockRequested || !sessionLock.secure || !fingerprintConfigured || fingerprintPaused) return
++    if (!lockRequested || !sessionLock.secure || !fingerprintConfigured || fingerprintPaused || fingerprintHeld) return
+     if (fingerprintPam.active || fingerprintAuthenticating) return
+ 
+     fingerprintAuthenticating = true
+@@ -656,6 +678,12 @@
+     onTriggered: root.startFingerprint()
+   }
+ 
++  Timer {
++    id: fingerprintHoldTimer
++    interval: 5000
++    onTriggered: root.releaseFingerprint()
++  }
++
+   // Detect resume both during an active attempt and during backoff.
+   Timer {
+     id: fingerprintSleepWatch
+@@ -802,6 +830,12 @@
+         root.armBlankTimer(resumeMs)
+         return
+       }
++      // A ringing call keeps the display up: asked for again every second, and
++      // over by itself, as the reader's hold.
++      if (root.fingerprintHeld) {
++        root.armBlankTimer()
++        return
++      }
+       // Only a password check in flight should hold the display up. The
+       // fingerprint PAM stays armed for the whole lock, so gating on
+       // `authenticating` here would keep the panel lit until unlock.
+@@ -933,6 +967,14 @@
+       return "ok"
+     }
+ 
++    // A call rings on the lock screen: no fingerprint attempts for the next
++    // 5 seconds.
++    function holdFingerprint(): string {
++      if (!root.currentlyLocked()) return "unlocked"
++      root.holdFingerprint()
++      return "ok"
++    }
++
+     function isLocked(): string {
+       return root.currentlyLocked() ? "true" : "false"
+     }

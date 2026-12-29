@@ -12,7 +12,9 @@
 # they read as empty and count; scope is read before capacity, which can
 # wake a HID device); charging is any charger supply (Mains, USB, USB_C,
 # USB_PD, Wireless) online, or that same battery, no other, saying Charging
-# or Full. The charger's online flag is the signal
+# or Full. TCPM's tcpm-source-psy-* is not a charger (online on a
+# kernel with no charger driver while the battery drains) and is skipped.
+# The charger's online flag is the signal
 # that holds: the fuel gauge says Discharging whenever the net current is
 # negative, even with the charger plugged in, and UPower's OnBattery follows
 # the battery's state, so the bar's `!UPower.onBattery` can miss it (and
@@ -27,7 +29,7 @@ diff --git i/shell/plugins/lock/LockBattery.js w/shell/plugins/lock/LockBattery.
 new file mode 100644
 --- /dev/null
 +++ w/shell/plugins/lock/LockBattery.js
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,65 @@
 +// The lock's battery reading, from the kernel's power supplies
 +// (/sys/class/power_supply). The first battery that is present and whose
 +// scope is not Device gives the percentage: a paired keyboard, mouse or
@@ -38,12 +40,16 @@ new file mode 100644
 +// USB, USB_C, USB_PD, Wireless) online, or that same battery, no other,
 +// saying Charging or Full. The charger's online flag is the truthful
 +// signal: a fuel gauge reports Discharging whenever the net current is
-+// negative, even with the charger plugged in.
++// negative, even with the charger plugged in. TCPM's tcpm-source-psy-* is
++// skipped: it says a USB-C source is attached, not that anything charges
++// (online on a kernel with no charger driver while the battery drains);
++// where a charger driver runs, its own supply is online beside it.
 +
 +// One line per supply: type, present, capacity, status, online, scope,
 +// tab-separated. Type and scope are read first, and a Device-scope battery
 +// is skipped before its capacity is read (a read that can wake a HID device).
 +var COMMAND = "shopt -s nullglob; for d in \"$1\"/*/; do t= sc= p= c= s= o=; " +
++  "case $d in */tcpm-source-psy-*/) continue ;; esac; " +
 +  "read -r t 2>/dev/null < \"$d/type\"; read -r sc 2>/dev/null < \"$d/scope\"; " +
 +  "[ \"$t\" = Battery ] && [ \"$sc\" = Device ] && continue; " +
 +  "read -r p 2>/dev/null < \"$d/present\"; read -r c 2>/dev/null < \"$d/capacity\"; " +

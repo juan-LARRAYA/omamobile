@@ -87,6 +87,8 @@ echo "# tests/power-ab/samples.py"
 python3 tests/power-ab/samples.py
 echo "# tests/review-lessons"
 tests/review-lessons
+echo "# tests/review-round.py"   # against a stand-in for gh
+python3 tests/review-round.py
 echo "# tests/head-pipes"   # no pipefail script pipes into head
 tests/head-pipes
 echo "# tests/factory-index"   # the build index of Google's factory images, against a made-up zip
@@ -115,3 +117,5 @@ echo "# tests/rootfs-first-boot"
 tests/rootfs-first-boot
 echo "# tests/malibu-stock-kms-probe"
 tests/malibu-stock-kms-probe
+echo "# tests/husky-deadman-blocked"   # the charger check reads modprobe's configuration, not the files
+tests/husky-deadman-blocked

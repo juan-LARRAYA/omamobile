@@ -36,7 +36,11 @@ The claim ends when the client closes its end, calls ReleaseGyroscope or
 leaves the bus. A client that does not keep up loses records (seq skips);
 it never stalls the proxy.
 
-  omamobile-sensor-proxy [--backend usf|test] [--device PATH]
+While the phone is locked the stream is silent and the gyroscope is off
+(lock_watch.py): raw motion can give away a typed PIN. The claim stays, and the
+records go on after the unlock.
+
+  omamobile-sensor-proxy [--backend usf|test] [--device PATH] [--runtime-dir DIR]
 """
 import argparse
 import math
@@ -49,6 +53,8 @@ import gi
 gi.require_version('Gio', '2.0')
 gi.require_version('GLibUnix', '2.0')
 from gi.repository import Gio, GLib, GLibUnix  # noqa: E402
+
+from lock_watch import LockWatch  # noqa: E402
 
 NAME = 'net.hadess.SensorProxy'
 PATH = '/net/hadess/SensorProxy'
@@ -266,12 +272,14 @@ class TestBackend:
 
 
 class Proxy:
-    def __init__(self, bus, backend):
+    def __init__(self, bus, backend, runtime='/run/user'):
         self.bus = bus
         self.backend = backend
         self.claims = {'accel': set(), 'light': set(), 'proximity': set(), 'compass': set()}
         self.gyro = {}           # sender -> GyroClient
         self.gyro_period = None  # the period the gyroscope runs at
+        # The watch calls from its own thread; the proxy acts in the main loop.
+        self.lock = LockWatch(runtime, lambda: GLib.idle_add(self._lock_changed))
         self.state = {'AccelerometerOrientation': 'undefined', 'AccelerometerTilt': 'undefined',
                       'LightLevel': 0.0, 'ProximityNear': False, 'CompassHeading': -1.0}
         info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
@@ -381,8 +389,15 @@ class Proxy:
             self._gyro_update()
 
     def _gyro_update(self):
-        """Run the gyroscope at the fastest claimed rate, or stop it."""
-        period = int(1e9 / max(c.rate for c in self.gyro.values())) if self.gyro else None
+        """Run the gyroscope at the fastest claimed rate; stop it without claims
+        and while the phone is locked."""
+        if self.gyro:
+            self.lock.start()
+        else:
+            self.lock.stop()
+        period = None
+        if self.gyro and self.lock.open:
+            period = int(1e9 / max(c.rate for c in self.gyro.values()))
         if period == self.gyro_period:
             return
         self.gyro_period = None
@@ -391,6 +406,19 @@ class Proxy:
             return
         self.backend.start_stream('gyro', period)
         self.gyro_period = period
+
+    def _lock_changed(self):
+        if self.gyro:
+            print(f'gyroscope stream {"on" if self.lock.open else "off: the phone is locked"}',
+                  file=sys.stderr, flush=True)
+        try:
+            self._gyro_update()
+        except Exception as e:  # noqa: BLE001 - the AoC refused: end the claims, so clients notice
+            print(f'gyroscope: {e}', file=sys.stderr, flush=True)
+            for sender in list(self.gyro):
+                self._gyro_release(sender, update=False)
+            self._gyro_update()
+        return False
 
     def _claim(self, kind, sender):
         first = not self.claims[kind]
@@ -413,6 +441,8 @@ class Proxy:
 
     def report(self, kind, value):
         if kind == 'gyro':
+            if not self.lock.open:
+                return
             for client in list(self.gyro.values()):
                 if not client.send(value):
                     self._gyro_release(client.sender)
@@ -451,6 +481,8 @@ def main(argv=None):
     ap.add_argument('--backend', choices=('usf', 'test'), default='usf')
     ap.add_argument('--device', default='/dev/acd-com.google.usf')
     ap.add_argument('--session', action='store_true', help='use the session bus (testing)')
+    ap.add_argument('--runtime-dir', default='/run/user',
+                    help="where the users' runtime directories are, for the compositor's socket")
     a = ap.parse_args(argv)
     bus = Gio.bus_get_sync(Gio.BusType.SESSION if a.session else Gio.BusType.SYSTEM, None)
     proxy = None
@@ -463,7 +495,7 @@ def main(argv=None):
     else:
         from usf_backend import UsfBackend  # noqa: PLC0415
         backend = UsfBackend(a.device, report)
-    proxy = Proxy(bus, backend)
+    proxy = Proxy(bus, backend, a.runtime_dir)
     loop = GLib.MainLoop()
 
     def lost(conn, name):

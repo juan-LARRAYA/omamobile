@@ -5,8 +5,9 @@
 # opens the speaker PCM while the calibration writes. Finished means the
 # stamp the script writes when a run ends (calibrated, skipped, failed, or
 # --stop-post after a kill). It waits only while the run can still come:
-# the unit or the AoC start is activating, the unit has a queued job, or the
-# boot is still starting and the unit was never tried. It returns at once
+# the unit is activating, the unit has a queued job (which also covers a
+# start queued behind the AoC start), or the boot is still starting and the
+# unit was never tried. It returns at once
 # when the unit is not enabled, the AoC node is missing, the AoC start
 # failed, or the unit is done without a stamp (active, failed, or inactive
 # after its condition was checked). At most 260 s, then WirePlumber starts
@@ -45,7 +46,6 @@ while [[ ! -e $stamp ]]; do
   [[ $aocstate == failed && -z $job ]] && exit 0
   wait=
   case $state in activating|reloading) wait=1 ;; esac
-  case $aocstate in activating|reloading) wait=1 ;; esac
   [[ -n $job ]] && wait=1
   if [[ -z $wait && $state == inactive && $(sc show -P ConditionTimestampMonotonic "$unit" 2>/dev/null) == 0 \
         && $(sc is-system-running 2>/dev/null) == starting ]]; then

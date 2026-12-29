@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Pixel 11 Pro XL (kodiak) bringup notes
 
-Tracking: https://github.com/derekross/omamobile/pull/231
+Tracking: https://github.com/omamobile/omamobile/pull/231
 
 ## Current state
 - **2026-11-01 (`CD1A.260905.001.B1` unit):**
@@ -55,7 +55,7 @@ Tracking: https://github.com/derekross/omamobile/pull/231
 
 ## Mainline 7.3 hardware findings (2026-12-10)
 
-Evidence labels: `[V]` = measured on the phone, `[C]` = compiled or tested offline only, `[U]` = unknown or not yet measured. `M/` = mainline `7.3.0-rc6-omamobile-kodiak-slotb` (a `linux-omamobile` build) booted on Slot B only, RAM-backed rootfs, all UFS LUNs kept `ro=1`; Slot A, `userdata` and the calibration partitions were never written. Kernel patches behind these findings are in unmerged draft PRs on `derekross/linux-omamobile` (`#357`–`#398`, author sign-off pending) or on fork-only display/DTS branches (`kodiak-malibu-display-first-light`, `kodiak-malibu-dts-c97`).
+Evidence labels: `[V]` = measured on the phone, `[C]` = compiled or tested offline only, `[U]` = unknown or not yet measured. `M/` = mainline `7.3.0-rc6-omamobile-kodiak-slotb` (a `linux-omamobile` build) booted on Slot B only, RAM-backed rootfs, all UFS LUNs kept `ro=1`; Slot A, `userdata` and the calibration partitions were never written. Kernel patches behind these findings are in unmerged draft PRs on `omamobile/linux-omamobile` (`#357`–`#398`, author sign-off pending) or on fork-only display/DTS branches (`kodiak-malibu-display-first-light`, `kodiak-malibu-dts-c97`).
 
 - `[V]` **From RAM overlay to mainline:** the stock-D1 findings above were measured with the vendor kernel. The same blocks were then brought up on mainline `7.3.0-rc6`: `da24000` UART as `hci_uart_bcm` (`#385`, `#386`), `49de08c` PCIe as `google-malibu-pcie` (`#367`) with `brcmfmac` (`#390`), `da2c000.spi` as `dw_spi_mmio` (`#391`) with `synaptics-tcm` (`#358`), `cs40l26` haptics (`#384`), `da9188-rtc` (`#363`), `max77779` fuel gauge/charger (`#357`), `google-malibu-wdt` (`#392`), `dwc3-google-malibu` (`#395`), `pinctrl-google-malibu-lsioe` (`#396`), `clk-google-malibu-cpm` (`#397`), `ufs-malibu` (`#398`), and `google,mba-ctrl` / `google,malibu-aoc` (`#393`, `#394`).
 - `[V]` **Order that worked:** `wlan-reg-on` (a `regulator-fixed` on `hsios_ufs_gpio` line 10) is shared by Wi-Fi and Bluetooth, so it is described once and referenced by both `bluetooth` (`vbat-supply`) and `pcie1` (`vpcie3v3-supply`). Risky blocks (PCIe, genpd, pinctrl) were loaded as runtime `.ko` modules only after USB SSH was up.

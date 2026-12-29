@@ -52,6 +52,8 @@ setup inactive failed 0 starting
 (( $(wrun) <= 1 )) || fail "the AoC start failed: no wait"
 setup active active 123 running
 (( $(wrun) <= 1 )) || fail "the unit is done (active) without a stamp: no wait"
+setup inactive activating 123 running
+(( $(wrun) <= 1 )) || fail "the AoC start activating alone (no job, condition checked): no wait"
 setup inactive active 0 starting; ( sleep 1.5; : > "$T/s/done" ) &
 w=$(wrun); wait; (( w >= 1 && w <= 2 )) || fail "never tried while the boot is starting: waits ($w s)"
 setup activating activating 0 starting; rm "$T/s/enabled"
@@ -70,4 +72,4 @@ setup "" active 123 starting
 grep -q 'show timed out or printed nothing' "$T/err" || fail "an empty show is logged"
 setup activating active 123 starting; rm "$T/s/enabled"
 wrun >/dev/null; [[ ! -s $T/err ]] || fail "a unit that is simply not enabled logs nothing"
-echo "ok - speaker-cal-wait: waits for the stamp while the unit, its job or the AoC start is under way (cap); no wait when not enabled, no AoC, condition failed, unit failed, AoC failed, or done; deactivating with a job and reloading wait; a timed-out or empty systemctl is logged and does not wait"
+echo "ok - speaker-cal-wait: waits for the stamp while the unit or its job is under way (the AoC start alone is not a reason) (cap); no wait when not enabled, no AoC, condition failed, unit failed, AoC failed, or done; deactivating with a job and reloading wait; a timed-out or empty systemctl is logged and does not wait"

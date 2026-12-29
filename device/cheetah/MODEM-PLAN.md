@@ -2743,9 +2743,10 @@ What the packages now do, opt-in and nothing enabled by them:
   leaves it, so a hang after ONLINE can't become a reset loop. A CP crash
   with the host alive keeps the unit running (the watcher records it) and
   ends in a normal stop at the reboot: the next boot starts again.
-  Recovery after a refusal: read the last boot's journal, then
-  `omamobile-modem-start --retry` (clears both and starts, outside the
-  unit) or `rm` the marker and `systemctl start omamobile-modem`.
+  Recovery after a refusal: read the last boot's journal, then `rm` the
+  marker and reboot. Starting only `omamobile-modem` leaves
+  `omamobile-sitd` down (#1239), and `omamobile-modem-start --retry`
+  (clears both and starts) runs the modem outside the unit sitd needs.
 - Nothing restarts the modem in place: `Restart=no` on the modem unit and
   sitd; `sit-data` and `mmd` restart themselves only (routes and a D-Bus
   bridge).
@@ -2912,16 +2913,16 @@ it can't or shouldn't start the modem.
   if the retry's boot ends unclean too, the next boot finds the stale
   marker with the copy still beside it (no clean stop since the last
   refusal), keeps the marker, makes no second copy, and refuses "(held)",
-  as does every boot after until `omamobile-modem-start --retry` (which
-  clears both markers and the copies) or `rm /var/lib/omamobile/modem-up*`
-  and `systemctl start omamobile-modem`. A clean stop of this boot's
+  as does every boot after until `rm /var/lib/omamobile/modem-up*` and a
+  reboot (`omamobile-modem-start --retry` clears both markers and the
+  copies too, but starts the modem without sitd). A clean stop of this boot's
   marker (`--stopped`, the reboot's shutdown) removes the copies too, so
   the count starts over. A flat battery or one forced reset therefore
   costs one boot's modem; a phone that hangs or resets because the modem
   is up stops after the second, instead of resetting on every other boot
   for ever with only a tile line in between. The hard stop from the first
   unclean end is the owner's choice: `touch /etc/omamobile/modem-hold`,
-  and the marker stays until `--retry` or `rm`. The bring-up latch
+  and the marker stays until `--retry`, or `rm` and a reboot. The bring-up latch
   (`modem-bringup-started`) keeps its hard stop: a hang in the bring-up
   itself is the one case nothing should repeat on its own.
 - **The tile says why.** Each refusal leaves one short line in
@@ -3040,7 +3041,7 @@ tools/phone-ssh 'sleep 120; systemctl is-active omamobile-modem omamobile-sitd o
 tools/phone-ssh 'touch /etc/omamobile/modem-hold; printf "%s boot %s\n" "$(date -Is)" 00000000-0000-0000-0000-000000000000 > /var/lib/omamobile/modem-up; sync'
 tools/phone-ssh 'sync; (sleep 1; reboot-to omamobile) >/dev/null 2>&1 &'
 tools/phone-ssh 'sleep 120; systemctl is-active omamobile-modem; journalctl -b -u omamobile-modem -o cat | grep -E "stays off|moved"; ls -l /var/lib/omamobile/modem-up; cat /run/omamobile/modem-refused'
-#   pass: failed; "stays off until omamobile-modem-start --retry"; the marker still in place; "(held)"
+#   pass: failed; "stays off until you rm ... and reboot" (before 0.1.31: "until omamobile-modem-start --retry"); the marker still in place; "(held)"
 #   then: rm -f /etc/omamobile/modem-hold /var/lib/omamobile/modem-up; reboot; the modem starts (as B9)
 #   stop: "moved" (the flag wasn't read: its path, /etc/omamobile/modem-hold)
 #   rollback: as B8
@@ -3571,7 +3572,7 @@ and runs warm. This section is the way to lift that, staged.
 
 | What | Where | For | Note |
 |---|---|---|---|
-| K1: noirq sleep ops in the link driver ([linux-omamobile#232](https://github.com/derekross/linux-omamobile/pull/232), with K1b and K1c) | `drivers/pci/controller/dwc/pcie-gs201-cp.c` (none today, driver struct :1975-1985) | M6.2 | `suspend_noirq`: refuse with -EBUSY and a log line if the link is up or the PHY isn't isolated (PMU 0x3ec0, through the SMC regmap); otherwise nothing. `resume_noirq`: a log line. Stock's RC only isolates a down link there (`pcie-exynos-rc.c` :5823-5935), which ours already does at every `link_down`. Without it the PCI core may put the root port in D3hot on a live link: our endpoint driver has no PM ops (inferred from `pci-driver.c` :917-950). K1b and K1c, found in M6.2 and M6.3 (7.4): the root port is `PCI_DEV_FLAGS_NO_D3` and the modem's `d3cold_delay` 0, or a sleep with the link down leaves the modem disconnected |
+| K1: noirq sleep ops in the link driver ([linux-omamobile#232](https://github.com/omamobile/linux-omamobile/pull/232), with K1b and K1c) | `drivers/pci/controller/dwc/pcie-gs201-cp.c` (none today, driver struct :1975-1985) | M6.2 | `suspend_noirq`: refuse with -EBUSY and a log line if the link is up or the PHY isn't isolated (PMU 0x3ec0, through the SMC regmap); otherwise nothing. `resume_noirq`: a log line. Stock's RC only isolates a down link there (`pcie-exynos-rc.c` :5823-5935), which ours already does at every `link_down`. Without it the PCI core may put the root port in D3hot on a live link: our endpoint driver has no PM ops (inferred from `pci-driver.c` :917-950). K1b and K1c, found in M6.2 and M6.3 (7.4): the root port is `PCI_DEV_FLAGS_NO_D3` and the modem's `d3cold_delay` 0, or a sleep with the link down leaves the modem disconnected |
 | K2: power-down pin states for the AP2CP outputs | the cpif overlay (`modem-cpif-test.dtso`) | only if needed | stock: gph0-2/3, gph1-1/2/3/6 with `pin-con-pdn` 3 (keep the level), no pull. Needed only if HSI1's pads lose their state in s2idle: check first (M6.0) |
 | U1: a conditional inhibitor | `omamobile-modem-inhibit.service` | M6.2 | Skipped only when `omamobile-modem-sleep-policy` says yes (its `ExecCondition=`; the start script asks the same policy, 7.5): from `omamobile-modem` 0.1.26 the device's `/usr/lib/omamobile-modem/suspend-verified` (device-cheetah only; before, the runbook's `/etc/omamobile/modem-suspend-enable` beside `/usr/lib/omamobile-modem/suspend-runbook`, which still counts), no owner's `/etc/omamobile/modem-suspend-disable`, and a kernel with #232's early refusal. On the 9a or the 6 Pro the owner's file alone changes nothing. Calls keep `omamobile-call-watch`'s inhibitor |
 | U2: the screen state told before a sleep | `omamobile-modem-sit`'s systemd-sleep hook | M6.4 | found in M6.3 (7.4): `systemctl suspend` with the panel lit froze before sitd's 2 s backlight check told the modem "off". With `follow_screen = yes`, the hook asks sitd for "off" with a 10 s hold before every sleep; after the wake sitd's own check restores "on" if the panel is lit. A call refuses it, and the sleep goes ahead either way |
@@ -3779,7 +3780,7 @@ NV files 3 of 3), and the package versions didn't matter (0.1.18 and
   12 boots on `…-g80f9610feb26` on 2026-11-11).
 - Fix: sitd sets the mode only right after radio on, still before
   registration. It is its own pull request,
-  [#701](https://github.com/derekross/omamobile/pull/701) (`[network]
+  [#701](https://github.com/omamobile/omamobile/pull/701) (`[network]
   nr_after_radio_on`, off by default), since the reference 7 Pro, on the
   same `kernel-2026.11.08`, gets the refusal and registers with today's
   order. With it on, this phone registered on `…-ga353a0190151` with EAS

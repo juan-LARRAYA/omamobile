@@ -116,6 +116,12 @@ class Cli(unittest.TestCase):
         self.switch.unlink()
         self.assertIsNone(json.loads(self.run_tool('status').stdout)['modem'])
 
+    def test_settings_that_are_not_text_still_give_a_status(self):
+        (self.d / 'modem-sit.conf').write_bytes(b'[network]\napn = \xff\xfe\n')
+        r = self.run_tool('status')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)['apn']['configured'], 'auto')
+
     def test_not_installed(self):
         self.helper.unlink()
         v = json.loads(self.run_tool('status').stdout)

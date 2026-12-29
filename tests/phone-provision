@@ -370,6 +370,47 @@ modem_a_line=$(grep ' modem_a\.img$' "$N/SHA256SUMS")
 { cat "$N/SHA256SUMS"; printf '# %s\n%s.bak\n' "$modem_a_line" "$modem_a_line"; } > "$t/nv-short/SHA256SUMS"
 out=$(raven --keep --nv-backup "$t/nv-short") || { echo "$out"; fail "raven accepts extra commented and suffixed lines beside the six valid NV lines"; }
 raven_staged_ok "extra commented and suffixed lines"
+
+# The Pixel 7a (-d lynx) and the Pixel 7 (-d panther) do the modem only, as
+# raven does: no cheetah backup or fingerprint steps, an NV backup is
+# required, and a dry run never contacts the phone
+modem_only() {
+  (umask 077 && HOME=$H PHONE_SSH=$t/no-ssh tools/phone-provision -d "$dev" --dry-run \
+    --getprop "$t/$dev-getprop.txt" --work "$t/work" "$@" "$t/factory.zip") 2>&1
+}
+for dev in lynx panther; do
+  for o in --fingerprint "--fingerprint --restore-td" --import-home --restore-config --restore-wifi --with-waves --force "--restore $t" "--backup $t"; do
+    # shellcheck disable=SC2086 # the --restore and --backup cases are two words on purpose
+    if out=$(PHONE_SSH=$t/no-ssh tools/phone-provision -d "$dev" --dry-run --work "$t/work" $o "$t/factory.zip" 2>&1); then
+      fail "-d $dev refuses $o"
+    fi
+    named=${o%% *}; [[ $named == --backup ]] && named=--restore
+    grep -qF -- "-d $dev doesn't support $named" <<<"$out" || { echo "$out"; fail "$dev says it refuses $o"; }
+    [[ ! -e $t/ssh.calls ]] || { cat "$t/ssh.calls"; fail "-d $dev refuses $o without contacting the phone"; }
+  done
+  pass "-d $dev refuses cheetah's backup and fingerprint options"
+  if out=$(PHONE_SSH=$t/no-ssh tools/phone-provision -d "$dev" --dry-run --work "$t/work" "$t/factory.zip" 2>&1); then
+    fail "-d $dev refuses to run without --nv-backup"
+  fi
+  grep -qF -- "--nv-backup" <<<"$out" || { echo "$out"; fail "$dev names --nv-backup when it is missing"; }
+  [[ ! -e $t/ssh.calls ]] || fail "-d $dev without --nv-backup refuses before contacting the phone"
+  pass "-d $dev refuses without --nv-backup"
+  printf '[%s]: [%s]\n' ro.boot.cdt_hwid 0xTEST ro.hardware "$dev" ro.boot.hardware.platform gs201 > "$t/$dev-getprop.txt"
+  out=$(modem_only --keep --nv-backup "$N") || { echo "$out"; fail "$dev dry run succeeds with a valid NV backup"; }
+  [[ ! -e $t/ssh.calls ]] || fail "$dev dry run never contacts the phone"
+  grep -qF -- "Done ($dev)" <<<"$out" || { echo "$out"; fail "$dev dry run finishes"; }
+  if grep -qF "0xTEST" <<<"$out"; then fail "$dev never prints the board id"; fi
+  staged=("$t"/work/run.*/modem-stage/var/lib/omamobile-vendor/modem/props.conf)
+  [[ -f ${staged[0]} ]] || fail "$dev stages props.conf"
+  grep -qx "ro.hardware=$dev" "${staged[0]}" || { cat "${staged[0]}"; fail "$dev props.conf has ro.hardware=$dev"; }
+  grep -qx 'ro.boot.hardware.platform=gs201' "${staged[0]}" || fail "$dev props.conf has the gs201 platform"
+  [[ $(stat -c %a "${staged[0]}") == 600 ]] || fail "$dev props.conf is mode 600"
+  staged=("$t"/work/run.*/modem-stage/etc/omamobile/modem-nv.sha256)
+  cmp -s "${staged[0]}" "$t/nv-six" || fail "$dev stages exactly the six NV lines"
+  rm -rf "${t:?}/work/"run.*
+  pass "-d $dev dry run: no phone contact, props.conf has ro.hardware=$dev in mode 600, the six NV lines, no board id printed"
+done
+
 { cat "$N/SHA256SUMS"; printf 'extra\0line\n'; } > "$t/nv-short/SHA256SUMS"
 out=$(raven --keep --nv-backup "$t/nv-short") || { echo "$out"; fail "raven accepts an extra NUL-byte line beside the six valid NV lines"; }
 raven_staged_ok "extra NUL-byte line"

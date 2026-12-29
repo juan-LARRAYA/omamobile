@@ -992,7 +992,15 @@
          anchors.fill: parent
          backgroundPath: root.backgroundPath
          videoPosterPath: root.videoPosterPath
-@@ -903,7 +917,18 @@
+@@ -547,6 +561,7 @@
+ 
+     LockView {
+       keypad: root.keypad
++      displayDark: !root.previewVisible
+       anchors.fill: parent
+       backgroundPath: root.backgroundPath
+       videoPosterPath: root.videoPosterPath
+@@ -903,7 +918,18 @@
      // it and re-arm the blank timer (a phone's power button).
      function wake(): string {
        if (!root.currentlyLocked()) return "unlocked"

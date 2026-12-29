@@ -5,7 +5,7 @@ pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
 pkgdesc="Omamobile's Omarchy patches, re-applied after every Omarchy upgrade, omamobile-update, Omarchy's update for a phone, a kernel module cleanup that keeps the next boot's modules, and power profiles that set the CPU ceilings"
 arch=(any)
-url="https://github.com/derekross/omamobile"
+url="https://github.com/omamobile/omamobile"
 license=(MIT)
 # linux-firmware-realtek: USB Ethernet (RTL8153 and other r8152 adapters)
 # loads rtl_nic/*.fw, on every device

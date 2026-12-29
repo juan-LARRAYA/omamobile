@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# The upower drop-in in /etc is a copy omamobile-upower-critical makes at run
+# time, so no package owns it. When this package goes (removed, or replaced by
+# another omamobile-device package), the gate goes with it: remove the copy
+# too, or upower would keep powering off at 3 % on whatever kernel comes next,
+# a restart loop on one without linux-omamobile#262. The same holds for an
+# upgrade or downgrade to a version without the gate, so the hook runs then
+# too; a version with the gate puts the copy back before upower next starts.
+# Pacman reads the hooks before it removes any file, so this one still runs as
+# its own package goes.
+[Trigger]
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = omamobile-device-husky
+
+[Action]
+Description = Removing the upower power-off drop-in with its kernel check...
+When = PreTransaction
+Exec = /usr/bin/rm -f /etc/UPower/UPower.conf.d/50-omamobile-critical.conf

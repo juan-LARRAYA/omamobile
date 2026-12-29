@@ -3,6 +3,78 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1388. A unit that is meant to stand down for another through
+  `Condition*=` must not be the one that carries the `Conflicts=`.** *Why:*
+  systemd resolves the conflict when it builds the boot transaction and keeps
+  the unit that has the line; the condition is read later, so both can end up
+  not running, with no log line. *Check:* for each `Conflicts=` in
+  `packages/*/systemd` and `vendor/systemd`, name which unit should win with
+  both enabled, and confirm that one has the line. *From:* #1571, round 98,
+  2026-12-24.
+- **L-1387. A "don't repeat it" memory in a recovery loop is tested with the
+  fault happening again before the next look.** *Why:* in #1574 the script
+  couldn't tell "the chip undid my write" from "the cable moved and the switch
+  opened again", because both read as the same value, and it then stopped
+  recovering the phone's only link. *Check:* against a fake device, inject the
+  original fault again between the write and the next poll, and compare the end
+  state of the old and the new script; ask for a slow retry instead of none.
+  *From:* #1574, round 98, 2026-12-24.
+- **L-1368. A script that runs `find` on `/proc/device-tree` starts it with a
+  trailing slash, and its test reaches the fake tree through a symlink.**
+  *Why:* `/proc/device-tree` is a symlink and `find` doesn't follow one given
+  as its start, so #1537's haptics start found no node while its test passed on
+  a real directory. *Check:* `git grep -nE 'find "?(\$\{?dt|/proc/device-tree)'
+  -- packages tools` for a start without a slash; run the script once with the
+  root as a symlink. *From:* #1537, round 97, 2026-12-23.
+- **L-1367. A "tap again to go on" guard counts from when the question was
+  seen, not from when it was sent.** #1555 stamps the time after
+  `omarchy-notification-send` returns, which is at once, while Omarchy can hold
+  the card for up to 30 s; the second tap of someone who saw nothing goes
+  through the guard. *Check:* for a guard that a repeated action overrides,
+  find what tells the script the question was drawn, list each caller that
+  ignores its exit status (`git grep -n 'execDetached'`), and ask for the
+  question in the caller's own page. Extends L-526 and L-161. *From:* #1555,
+  round 97, 2026-12-23.
+- **L-1325. A copied unit's `After=` and `Requires=` names are checked against
+  the units that exist.** *Why:* systemd ignores an `After=` on a unit that
+  isn't there, so the order is lost without a message. *Check:* `git grep -l
+  '<unit>' origin/main -- packages/*/systemd packages/*/vendor` for each name.
+  *From:* #1537, round 95, 2026-12-22.
+- **L-1324. A modprobe `options` line that prevents a hang is checked against
+  the kernel branches.** *Why:* an unknown parameter is only a warning, and the
+  open kernel fix (#425) has no such parameter. *Check:* grep the published
+  kernel and the open kernel pull requests for the name. *From:* #1537, round
+  95, 2026-12-22.
+- **L-1323. A negated `ConditionPathExists=!<file>` guard is checked for who
+  creates the file.** *Why:* with no creator the condition is always true and
+  the guard never holds. *Check:* find the path in the package's file list.
+  *From:* #1537, round 95, 2026-12-22.
+- **L-1322. An optional translate argument is followed into the model's own
+  internal calls.** *Why:* with an English default, a forgotten argument is
+  silent; `pairingStep()` called `errorMessage()` without it, and the catalog
+  check and every test passed. *Check:* for each function that gained `tr`,
+  `grep -n '<name>('` in the model as well as the QML, then run each path with
+  a catalog that marks every string. Extends L-1259. *From:* #1543, round 95,
+  2026-12-22.
+- **L-1321. A move from string concatenation to `replace("%1", value)` is run
+  with `$$`, `$&` and `` $` `` in the value.** *Why:* JavaScript gives them a
+  meaning in the replacement string, so #1543 changed device and song names on
+  English phones while every literal compared equal. *Check:* call each changed
+  function on base and head with those names and compare the output. *From:*
+  #1543, round 95, 2026-12-22.
+- **L-1293. A file a unit places in `/etc` outlives the package version that
+  guarded it.** *Why:* #997's hook ran only on removal, so replacing the
+  hand-installed build with the repository's older package left the drop-in
+  without its check. *Check:* for each file a package writes at run time, list
+  who removes it on upgrade, downgrade and replacement, and ask for a hook on
+  `Upgrade` as well as `Remove`. *From:* #997, round 94, 2026-12-21.
+- **L-1292. When a PR adds both a quiet probe and a cache of the probe's
+  answer, ask what the cache still saves once the probe is there.** #1527's
+  warning went away with `command -v`; the `commandMissing` flag saved one `sh`
+  per opening and kept a freshly installed package invisible until the shell
+  restarted. *Check:* remove the cache in thought (or in scratch), see whether
+  the reported symptom comes back, and if not, find what clears the cache when
+  the program is installed. Extends L-738. *From:* #1527, round 94, 2026-12-21.
 - **L-1262. A phone tool that makes its own device node is checked for the
   mount it makes it on, because `/run` is `nodev` in our initramfs and on the
   root.** Main's `tools/mark-slot-b` puts its block node in
@@ -26,15 +98,18 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   read for every line of the package file the override shadows, and a tool's
   check of modprobe policy reads `modprobe -c`, not the files.** #282's author
   unblocked `max77759_charger` through a same-named file in `/etc/modprobe.d`,
-  which replaces every line of husky's `omamobile-max77759.conf`, and that
-  file also blacklists `tcpci_maxim`, which the host-mode tool checks
-  separately. The tool's own "is the charger blocked" check greps both
-  modprobe directories, so the package's shadowed `/usr/lib` file still
-  satisfies it. *Check:* `git show
-  origin/main:packages/omamobile-device-<x>/vendor/modprobe.d/<file>` for
-  every line, and ask for `modprobe -c | grep` of each module and `lsmod` from
-  the boot the go covers; ask for the tool's check to read `modprobe -c`.
-  Extends L-609, L-810 and L-867. *From:* #282, round 72, 2026-11-29.
+  which replaces every line of husky's `omamobile-max77759.conf`, and that file
+  also blacklists `tcpci_maxim`, which the host-mode tool checks separately.
+  The tool's own "is the charger blocked" check greps both modprobe
+  directories, so the package's shadowed `/usr/lib` file still satisfies it.
+  *Check:* `git show
+  origin/main:packages/omamobile-device-<x>/vendor/modprobe.d/<file>` for every
+  line, and ask for `modprobe -c | grep` of each module and `lsmod` from the
+  boot the go covers; ask for the tool's check to read `modprobe -c`. Extends
+  L-609, L-810 and L-867. *Corrected 2026-12-23 (round 96):* `modprobe -c` also
+  reads `/run/modprobe.d` and the kernel command line, so a check that guards
+  the next boot gives modprobe only the persistent folders with `-C` (L-1343,
+  L-1344). *From:* #282, round 72, 2026-11-29.
 - **L-1259. A function that starts returning a new kind of string is grepped
   for every caller, render tests behind a switch included.** #1158 made
   `cellularIcon()` return `cell-bars:N` for a drawn stand-in, and five UI
@@ -345,71 +420,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   event. *Check:* for each `dirty = 1` outside an event handler, list the fds
   in the `poll` set and ask which of them the draw itself makes readable.
   Extends L-454 and L-618. *From:* #771, round 63, 2026-11-20.
-- **L-1050. A journal query for "the boot in which unit X ran" must not match
-  `UNIT=X`: a unit whose `Condition*=` fails logs a skip entry with that field
-  on every boot.** #633's first-boot row matched `_SYSTEMD_UNIT=... +
-  UNIT=...` for a `ConditionPathExists=` unit wanted by `multi-user.target`,
-  so "the first boot" was the oldest boot in the journal, and its stand-in
-  `journalctl` returned nothing for a rotated journal. *Check:* read the
-  unit's `Condition*=` and `WantedBy=`; on any systemd host, `journalctl -b -o
-  json --output-fields=UNIT,MESSAGE -g 'unmet condition' -n 1` shows the
-  field; match `_SYSTEMD_UNIT=` (the process's own output) or the start
-  message's ID instead, and write the opposite stand-in. Extends L-685 and
-  L-454. *From:* #633, round 63, 2026-11-20.
-- **L-1042. A report that names columns by position from one listing and reads
-  values from another is fed a listing with a hole.** #953 named Part B's zone
-  temperatures from Part A's order, and a failed zone read shifts every later
-  name; a status of two words shifts the awk fields the same way. *Check:* one
-  fixture with a missing middle element and one with a space inside a field,
-  and read the summary line against the raw block. Extends L-16. *From:* #953,
-  round 63, 2026-11-20.
-- **L-1041. A redaction test whose two secrets contain each other tests one of
-  them.** #953's fixture used a user name that is a prefix of its host name;
-  with the host replacement removed the test still passed. *Check:* delete
-  each replacement in turn and rerun; fixtures use names that share no
-  substring. Extends L-419. *From:* #953, round 63, 2026-11-20.
-- **L-1040. A tool that hides names by pasting them into a `sed` program is
-  run once with a name that is a sed command.** #953's `sed
-  "s/\b$user\b/<user>/g"`, with the name read from a file in the run folder,
-  executed `touch` through GNU sed's `e`; the same quoting gap leaves a name
-  with `/` or a regex character in the published report. *Check:* `grep -n
-  'sed "s/.*\$' <tool>` for variables inside a sed script, find where each
-  value comes from (a file the tool re-reads counts as outside input), and run
-  the tool on a fixture whose value is `a/b/;e touch <scratch>/made-by-sed;#`.
-  Extends L-716 and L-454. *From:* #953, round 63, 2026-11-20.
-- **L-1037. A package test that opens a Unix socket under `$TMPDIR` fails with
-  "path must be shorter than SUN_LEN" when the scratch folder is deep.**
-  omamobile-install-link's `test/all` did under a review folder several levels
-  down, on a PR that doesn't touch it. *Check:* read the failure message
-  before blaming the PR; such a suite is run with a short scratch path, or
-  left to CI. Extends L-674. *From:* #907, round 63, 2026-11-20.
-- **L-1034. An XDG fallback is run with only `HOME` set.**
-  `${XDG_DATA_HOME:-$HOME}` is the home directory, not `~/.local/share`, and a
-  test that sets the XDG variable can't see it. *Check:* `env -i
-  HOME=<scratch> <tool>` and list the scratch home afterwards. Extends L-681.
-  *From:* #855, round 63, 2026-11-20.
-- **L-1033. A new value of an existing option that is "extracted as a mode"
-  before the option is used is followed through every later test of that
-  option.** #855 emptied `known` for `tofu`, and the line that decides whether
-  a call is a custom context (`-n $key$known$alias...`) then treated a pinned
-  call as the default policy: the same control path, so a shared master opened
-  unchecked carried it. *Check:* `grep -n '\$<var>'` below the extraction for
-  every use of the cleared variable, and run the tool with a stand-in `ssh`
-  under each mode with `OMAMOBILE_SSH_SHARE=1`, comparing `ControlPath`.
-  Extends L-450 and L-454. *From:* #855, round 63, 2026-11-20.
-- **L-1026. A call added to an essential step of a failure-tolerant runner is
-  read against the fallbacks of its neighbours.** #839's `systemctl
-  daemon-reload` sits in a function where every other `systemctl` ends in `||
-  echo` or `|| true`; alone without one, it turns a slow reload into a skipped
-  firewall setup, and the test's fake `systemctl` never fails. *Check:* for
-  each new command in a `step ... essential` function, `grep -n '||'` its
-  siblings; if they tolerate failure and the new one doesn't, list what
-  follows it in the function and ask for the fallback and a failing-fake case.
-  Extends L-468 and L-761. *From:* #839, round 63, 2026-11-20.
-- **L-1020. A check script whose tests all run in a "config only" mode has no
-  test of its hardware block, and a PR that extends that block inherits the
-  gap.** #935 added an msm branch to `omamobile-waydroid-check` beside a
-  Panthor branch no test reaches. *Check:* for each environment switch the
-  tests set (`CONFIG_FILE`), list the blocks it skips, and ask the PR that
-  edits one for a sysfs override and a case per branch, the old one included.
-  Extends L-234 and L-454. *From:* #935, round 63, 2026-11-20.

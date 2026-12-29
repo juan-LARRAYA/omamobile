@@ -37,29 +37,38 @@ Item {
 
   // The last answer survives the widget being rebuilt (every layout edit
   // does that), so an edit is not a new request.
-  readonly property var cached: home && entry ? home.widgetCache(entry.id) : null
-  property var forecast: cached && cached.key === requestKey ? cached.data : null
+  // It is kept with the place it is for and the time it came: a reading for
+  // another place, or one over 3 hours old, is not shown as the weather.
+  property var reading: home && entry ? home.widgetCache(entry.id) : null
+  property real now: Date.now()
+  readonly property var forecast: HomeModel.weatherShown(reading, requestKey, now)
+  readonly property string age: HomeModel.weatherAgeText(reading, requestKey, now)
   property string failure: ""
   readonly property string requestKey: configured && coords ? [coords.latitude, coords.longitude, config.units].join(",") : ""
 
   function refresh(force) {
+    now = Date.now()
     if (!configured || !coords) return
     var c = home ? home.widgetCache(entry.id) : null
-    if (!force && c && c.key === requestKey && Date.now() - c.at < 30 * 60 * 1000) { forecast = c.data; return }
+    if (!force && HomeModel.weatherFresh(c, requestKey, now)) { reading = c; return }
+    var key = requestKey
     var xhr = new XMLHttpRequest()
     xhr.onreadystatechange = function() {
       if (xhr.readyState !== XMLHttpRequest.DONE) return
+      // The place or unit changed meanwhile: that has its own request.
+      if (key !== widget.requestKey) return
       var parsed = xhr.status === 200 ? HomeModel.parseForecast(xhr.responseText) : null
       if (!parsed) { widget.failure = "Weather unavailable"; return }
       widget.failure = ""
-      widget.forecast = parsed
-      if (widget.home) widget.home.setWidgetCache(widget.entry.id, { key: widget.requestKey, at: Date.now(), data: parsed })
+      widget.now = Date.now()
+      widget.reading = { key: key, at: widget.now, data: parsed }
+      if (widget.home) widget.home.setWidgetCache(widget.entry.id, widget.reading)
     }
     xhr.open("GET", HomeModel.forecastUrl(coords.latitude, coords.longitude, config.units))
     xhr.send()
   }
 
-  onRequestKeyChanged: refresh(false)
+  onRequestKeyChanged: { failure = ""; refresh(false) }
   Component.onCompleted: refresh(false)
 
   Timer {
@@ -67,6 +76,21 @@ Item {
     repeat: true
     running: widget.configured && widget.shown
     onTriggered: widget.refresh(true)
+  }
+  // The reading ages also when no answer comes.
+  Timer {
+    interval: 60 * 1000
+    repeat: true
+    running: widget.configured && widget.shown && !!widget.reading
+    onTriggered: {
+      widget.now = Date.now()
+      // The clock moved: the reading's age is unknown or too high and nothing
+      // else is said. Ask again, once (without a reading this timer stops).
+      if (widget.reading.key === widget.requestKey && !widget.forecast && !widget.failure) {
+        widget.reading = null
+        widget.refresh(false)
+      }
+    }
   }
   // Shown again: refresh() asks only when the cached answer is 30 minutes old.
   onShownChanged: if (shown) refresh(false)
@@ -133,7 +157,7 @@ Item {
       Text {
         textFormat: Text.PlainText
         visible: !!widget.forecast
-        text: widget.forecast ? [widget.here ? "Your location" : widget.config.place, widget.look.text,
+        text: widget.forecast ? [widget.age, widget.here ? "Your location" : widget.config.place, widget.look.text,
           widget.forecast.high !== null ? "↑" + widget.forecast.high + "° ↓" + widget.forecast.low + "°" : ""]
           .filter(function(s) { return !!s }).join(" · ") : ""
         color: widget.dim

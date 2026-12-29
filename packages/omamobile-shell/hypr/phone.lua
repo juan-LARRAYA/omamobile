@@ -268,6 +268,29 @@ elseif o.cmd_present("voxtype") then
   })
 end
 
+-- 1Password's desktop hotkey (default/hypr/bindings/applications.lua) runs
+-- omarchy-launch-1password, which pins --force-device-scale-factor=1. When
+-- 1Password is installed and the owner hasn't bound the key themselves, launch
+-- it through omamobile-launch so it picks up the phone's fitted .desktop entry
+-- (omamobile-browser-setup) and opens on its own screen.
+local function user_bound_passwords()
+  local file = io.open((os.getenv("HOME") or "") .. "/.config/hypr/bindings.lua", "r")
+  if not file then return false end
+  local text = file:read("*a")
+  file:close()
+  for line in text:gmatch("[^\n]+") do
+    local code = line:gsub("%-%-.*$", ""):upper():gsub("%s+", "")
+    if code:find("SUPER+SHIFT+SLASH", 1, true) then
+      return true
+    end
+  end
+  return false
+end
+if o.cmd_present("1password") and not user_bound_passwords() then
+  hl.unbind("SUPER + SHIFT + SLASH")
+  o.bind("SUPER + SHIFT + SLASH", "Passwords", "omamobile-launch app 1password")
+end
+
 -- Device packages may add their own session settings in one optional file,
 -- loaded after the shared rules above. pcall: a broken device file logs its
 -- error and the shared rules stay in force. No file, no change.

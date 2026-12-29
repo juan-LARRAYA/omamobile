@@ -564,7 +564,37 @@ pass "an interrupted write stops with the error, leaves previous, and a later wr
 rm -rf "$R/usr/lib/modules/7.3.0-rc6-omamobile-00400-gbbbbbbbbbbbb"
 run rollback --dry-run || { cat "$t/out"; fail "rollback --dry-run"; }
 [[ $(img_on "$R" boot_b) == "IMG " ]] || fail "a rollback dry run writes nothing"
+# The modules don't fit: nothing is written, and no half tree is left behind
+mkdir -p "$t/fullbin"
+cat > "$t/fullbin/cp" <<'EOF'
+#!/bin/bash
+[[ $* == *previous/modules/* ]] || exec "$REAL_CP" "$@"
+mkdir -p "${@: -1}/kernel"
+echo "cp: No space left on device" >&2
+exit 1
+EOF
+chmod +x "$t/fullbin/cp"
+REAL_CP=$(command -v cp) PATH="$t/fullbin:$PATH" refused "a rollback whose modules don't fit" "could not be copied" rollback --yes
+[[ $(img_on "$R" boot_b) == "IMG " ]] || fail "a rollback whose modules don't fit writes nothing"
+[[ -z $(ls -A "$R/usr/lib/modules" | grep bbbbbbbbbbbb) ]] || fail "a copy cut short leaves no module tree"
+[[ ! -e $S/incomplete ]] || fail "nor the incomplete mark"
+# ... but a slot that is half written gets its images, and an error at the end
+cp -a "$R" "$t/half"; echo "write x" > "$t/half${S#"$R"}/incomplete"
+(
+  REAL_CP=$(command -v cp) HALF=$t/half
+  export REAL_CP OMAMOBILE_BOOT_ROOT=$HALF
+  PATH="$t/fullbin:$PATH" run rollback --yes && fail "a rollback of a half written slot without room for the modules ends with an error"
+  grep -c 'run the rollback again before restarting' "$t/out" >/dev/null || { cat "$t/out"; fail "and says what to do"; }
+  [[ ! -e $HALF/usr/lib/modules/7.3.0-rc6-omamobile-00400-gbbbbbbbbbbbb ]] || fail "with no half tree"
+  [[ $(sha256sum < "$(part "$HALF" boot_b)") == "${old[boot_b]}" ]] || fail "but it writes the images"
+  PATH="$t/fullbin:$PATH" run rollback --yes && fail "a second one, still without room, fails"
+  grep -c 'could not be copied' "$t/out" >/dev/null || fail "and says why"
+  run rollback --yes || { cat "$t/out"; fail "with room it finishes"; }
+  [[ $(cat "$HALF/usr/lib/modules/7.3.0-rc6-omamobile-00400-gbbbbbbbbbbbb/kernel/x.ko") == old-module ]] || fail "with the modules"
+) || exit 1
+mkdir -p "$R/usr/lib/modules/.7.3.0-rc6-omamobile-00400-gbbbbbbbbbbbb.new/half"   # power lost during the copy
 run rollback --yes || { cat "$t/out"; fail "rollback"; }
+[[ -z $(find "$R/usr/lib/modules" -name '*.new' -o -name half) ]] || fail "what a cut copy left is gone"
 for p in boot_b init_boot_b vendor_boot_b vendor_kernel_boot_b dtbo_b; do
   [[ $(sha256sum < "$(part "$R" $p)") == "${old[$p]}" ]] || fail "rollback restores $p"
 done
@@ -575,6 +605,7 @@ done
 [[ $(cat "$R/usr/lib/modules/.omamobile-next") == 7.3.0-rc6-omamobile-00400-gbbbbbbbbbbbb ]] || fail "the module cleanup is told to keep them"
 grep -c 'depmod -a 7.3.0-rc6-omamobile-00400-gbbbbbbbbbbbb' "$t/depmod.calls" >/dev/null || fail "depmod runs for them"
 grep -c "IgnorePkg = linux-omamobile" "$t/out" >/dev/null || fail "rollback prints how to hold the newer kernel package"
+grep -cF "pacman -U --overwrite '/usr/lib/modules/7.3.0-rc6-omamobile-00400-gbbbbbbbbbbbb/*'" "$t/out" >/dev/null || fail "rollback prints how to install the older package over its modules"
 grep -c "pacman.conf" "$R/var/lib/omamobile/boot/previous/SHA256SUMS" >/dev/null && fail "never"
 [[ ! -e $R/etc/pacman.conf ]] || fail "rollback never edits pacman.conf"
 echo corrupt >> "$S/previous/dtbo.img"

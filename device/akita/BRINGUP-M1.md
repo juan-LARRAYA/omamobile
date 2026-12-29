@@ -3,7 +3,7 @@
 
 **Status (2026-11-03):** stage 0 done ([NOTES.md](NOTES.md), #308). **M1 is complete.**
 
-The kernel side is [derekross/linux-omamobile#192](https://github.com/derekross/linux-omamobile/pull/192), on `omamobile` `fe9627c00`:
+The kernel side is [omamobile/linux-omamobile#192](https://github.com/omamobile/linux-omamobile/pull/192), on `omamobile` `fe9627c00`:
 - the binding, `7385cab4b`;
 - the first-light DTS, `1253914a9`;
 - the framebuffer, `6a2999804`.

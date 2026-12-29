@@ -30,7 +30,7 @@ BorderSurface {
     ? Border.flat(accent, Math.max(1, Style.selectedBorderWidth || Style.normalBorderWidth))
     : Border.controlSpec("normal", foreground, accent)
 
-  Behavior on scale { NumberAnimation { duration: 100 } }
+  Behavior on scale { NumberAnimation { duration: Style.duration(100) } }
 
   Column {
     anchors.centerIn: parent

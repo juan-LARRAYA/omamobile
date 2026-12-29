@@ -1,0 +1,907 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Pixel 10 (mustang/rango) userspace thermal and 80%/75% bypass-charging guard.
+#
+# Zero-dependency POSIX /bin/sh daemon. Polls Linux thermal_zone* and
+# power_supply sysfs, computes an analytical 8-NTC virtual-skin estimate (with
+# conservative battery/die fallback), enforces 80%/75% continuous-USB bypass,
+# Battery Defender dwell, independent USB-C connector overheat alerts, tiered
+# CPU/GPU/backlight limits, emergency workload termination, and critical
+# ordered shutdown.
+#
+# Safety invariant: ALL charger requests go strictly through power_supply
+# (charge_behaviour / input_current_limit), NEVER cooling_device*/cur_state,
+# so kernel strictest-wins JEITA and USB-C state-7 cutoffs can never be cleared.
+set -eu
+
+SYS_THERMAL_DIR="${SYS_THERMAL_DIR:-/sys/class/thermal}"
+SYS_POWER_SUPPLY_DIR="${SYS_POWER_SUPPLY_DIR:-/sys/class/power_supply}"
+SYS_CPUFREQ_DIR="${SYS_CPUFREQ_DIR:-/sys/devices/system/cpu/cpufreq}"
+SYS_DEVFREQ_DIR="${SYS_DEVFREQ_DIR:-/sys/class/devfreq}"
+SYS_BACKLIGHT_DIR="${SYS_BACKLIGHT_DIR:-/sys/class/backlight}"
+PROC_DIR="${PROC_DIR:-/proc}"
+
+CHARGER_PSY_NAME="${CHARGER_PSY_NAME:-max77779-charger}"
+BATTERY_PSY_NAME="${BATTERY_PSY_NAME:-max77779-battery}"
+
+STATE_FILE="${STATE_FILE:-/run/omamobile-thermal-charger-guard.state}"
+PERSIST_FILE="${PERSIST_FILE:-/run/omamobile-thermal-charger-guard.persist}"
+LOG_FILE="${LOG_FILE:-/run/omamobile-thermal-charger-guard.log}"
+SHUTDOWN_RECORD_FILE="${SHUTDOWN_RECORD_FILE:-/var/lib/omamobile/last-thermal-shutdown.json}"
+
+POLL_INTERVAL_ACTIVE="${POLL_INTERVAL_ACTIVE:-5}"
+POLL_INTERVAL_IDLE="${POLL_INTERVAL_IDLE:-15}"
+POWEROFF_CMD="${POWEROFF_CMD:-systemctl poweroff --force}"
+KILL_CMD="${KILL_CMD:-}"
+DPMS_CMD="${DPMS_CMD:-}"
+SYNC_CMD="${SYNC_CMD:-sync}"
+GUARD_ONCE="${GUARD_ONCE:-0}"
+NOW_EPOCH_OVERRIDE="${NOW_EPOCH_OVERRIDE:-}"
+CRITICAL_CONSECUTIVE_REQUIRED="${CRITICAL_CONSECUTIVE_REQUIRED:-2}"
+CRITICAL_BOOT_GRACE_SEC="${CRITICAL_BOOT_GRACE_SEC:-60}"
+
+# 80% / 75% continuous-USB bypass thresholds
+CHARGE_STOP_SOC="${CHARGE_STOP_SOC:-80}"
+CHARGE_START_SOC="${CHARGE_START_SOC:-75}"
+
+# Battery Defender dwell thresholds
+DEFENDER_IMMEDIATE_BAT_MC=40000
+DEFENDER_DWELL_BAT_MC=38000
+DEFENDER_DWELL_SEC=7200
+DEFENDER_RELEASE_BAT_MC=32000
+DEFENDER_RELEASE_SEC=900
+
+# Thermal tier thresholds (millidegrees Celsius)
+SKIN_WARM_MC=38000
+BAT_WARM_MC=39000
+DIE_WARM_MC=75000
+
+SKIN_HOT_MC=42000
+BAT_HOT_MC=42000
+DIE_HOT_MC=82000
+
+SKIN_EMERG_MC=46000
+BAT_EMERG_MC=46000
+DIE_EMERG_MC=92000
+
+SKIN_CRIT_MC=52000
+BAT_CRIT_MC=52000
+DIE_CRIT_MC=102000
+
+# Independent USB-C connector overheat thresholds (millidegrees Celsius)
+USBC_ABS_MC=57000
+USBC_DIFF_MC=52000
+USBC_DELTA_MC=2000
+USBC_RELEASE_MC=48000
+USBC_RELEASE_SEC=60
+
+# Charger current limits (microamps)
+ICL_NOMINAL_UA=1500000
+ICL_WARM_UA=500000
+ICL_FAILSAFE_UA=500000
+
+# CPU frequency ceilings (kHz)
+STEADY_BIG_KHZ=2400000
+STEADY_MID_KHZ=2100000
+STEADY_LIT_KHZ=1800000
+
+WARM_BIG_KHZ=2000000
+WARM_MID_KHZ=1800000
+WARM_LIT_KHZ=1600000
+
+HOT_ALL_KHZ=1200000
+EMERG_ALL_KHZ=900000
+
+# GPU devfreq ceilings (Hz; 0 = unlock to max_freq/available max)
+GPU_HOT_HZ=435000000
+GPU_EMERG_HZ=198000000
+
+# Persistent state across cycles
+SOC_BYPASS_LATCHED=0
+DEFENDER_ACTIVE=0
+DEFENDER_WARM_SINCE=0
+DEFENDER_COOL_SINCE=0
+USBC_ALERT_ACTIVE=0
+USBC_COOL_SINCE=0
+EMA_SKIN_VALID=0
+EMA_SKIN_MC=0
+CRITICAL_STREAK=0
+BOOT_GRACE_ACTIVE=0
+
+GUARD_STOP=0
+PREV_TIER=""
+_sleep_pid=""
+
+for _arg in "$@"; do
+  case "$_arg" in
+    --once) GUARD_ONCE=1 ;;
+    -h|--help)
+      printf 'Usage: %s [--once]\n' "$0"
+      exit 0
+      ;;
+    *)
+      printf 'ERROR: unknown argument: %s\n' "$_arg" >&2
+      exit 1
+      ;;
+  esac
+done
+
+on_term() {
+  GUARD_STOP=1
+  if [ -n "${_sleep_pid:-}" ]; then
+    kill "$_sleep_pid" 2>/dev/null || true
+  fi
+}
+trap on_term INT TERM
+
+now_epoch() {
+  if [ -n "$NOW_EPOCH_OVERRIDE" ]; then
+    printf '%s' "$NOW_EPOCH_OVERRIDE"
+  else
+    date -u +%s 2>/dev/null || printf '0'
+  fi
+}
+
+now_utc() {
+  date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || printf 'unknown'
+}
+
+log_msg() {
+  _lm_dir="$(dirname "$LOG_FILE")"
+  mkdir -p "$_lm_dir" 2>/dev/null || true
+  printf '%s %s\n' "$(now_utc)" "$1" >> "$LOG_FILE" 2>/dev/null || true
+}
+
+fmt_mc() {
+  _fm_val="$1"
+  _fm_sign=""
+  if [ "$_fm_val" -lt 0 ]; then
+    _fm_sign="-"
+    _fm_val=$(( -_fm_val ))
+  fi
+  printf '%s%d.%dC' "$_fm_sign" "$(( _fm_val / 1000 ))" "$(( (_fm_val % 1000) / 100 ))"
+}
+
+is_signed_int() {
+  case "$1" in
+    ""|-) return 1 ;;
+  esac
+  case "${1#-}" in
+    ""|*[!0-9]*) return 1 ;;
+  esac
+  return 0
+}
+
+is_uint() {
+  case "$1" in
+    ""|*[!0-9]*) return 1 ;;
+  esac
+  return 0
+}
+
+read_line_trimmed() {
+  if [ -r "$1" ]; then
+    tr -d '\r\n' < "$1" 2>/dev/null || true
+  fi
+}
+
+load_persist() {
+  [ -r "$PERSIST_FILE" ] || return 0
+  while IFS='=' read -r _lp_k _lp_v; do
+    case "$_lp_k" in
+      soc_bypass_latched) is_uint "$_lp_v" && SOC_BYPASS_LATCHED="$_lp_v" ;;
+      defender_active) is_uint "$_lp_v" && DEFENDER_ACTIVE="$_lp_v" ;;
+      defender_warm_since) is_uint "$_lp_v" && DEFENDER_WARM_SINCE="$_lp_v" ;;
+      defender_cool_since) is_uint "$_lp_v" && DEFENDER_COOL_SINCE="$_lp_v" ;;
+      usbc_alert_active) is_uint "$_lp_v" && USBC_ALERT_ACTIVE="$_lp_v" ;;
+      usbc_cool_since) is_uint "$_lp_v" && USBC_COOL_SINCE="$_lp_v" ;;
+      ema_skin_valid) is_uint "$_lp_v" && EMA_SKIN_VALID="$_lp_v" ;;
+      ema_skin_mc) is_signed_int "$_lp_v" && EMA_SKIN_MC="$_lp_v" ;;
+      critical_streak) is_uint "$_lp_v" && CRITICAL_STREAK="$_lp_v" ;;
+    esac
+  done < "$PERSIST_FILE"
+}
+
+save_persist() {
+  _sp_dir="$(dirname "$PERSIST_FILE")"
+  mkdir -p "$_sp_dir" 2>/dev/null || true
+  _sp_tmp="${PERSIST_FILE}.tmp.$$"
+  {
+    printf 'soc_bypass_latched=%s\n' "$SOC_BYPASS_LATCHED"
+    printf 'defender_active=%s\n' "$DEFENDER_ACTIVE"
+    printf 'defender_warm_since=%s\n' "$DEFENDER_WARM_SINCE"
+    printf 'defender_cool_since=%s\n' "$DEFENDER_COOL_SINCE"
+    printf 'usbc_alert_active=%s\n' "$USBC_ALERT_ACTIVE"
+    printf 'usbc_cool_since=%s\n' "$USBC_COOL_SINCE"
+    printf 'ema_skin_valid=%s\n' "$EMA_SKIN_VALID"
+    printf 'ema_skin_mc=%s\n' "$EMA_SKIN_MC"
+    printf 'critical_streak=%s\n' "$CRITICAL_STREAK"
+  } > "$_sp_tmp"
+  mv -f "$_sp_tmp" "$PERSIST_FILE"
+}
+
+read_sensors() {
+  BAT_VALID=0
+  BAT_MC=0
+  MAX_DIE_VALID=0
+  MAX_DIE_MC=0
+  MAX_DIE_ZONE=""
+
+  NTC_RFPA_V=0; NTC_RFPA=0
+  NTC_QUIET_V=0; NTC_QUIET=0
+  NTC_CHG_V=0; NTC_CHG=0
+  NTC_USBPWR_V=0; NTC_USBPWR=0
+  NTC_FLASH_V=0; NTC_FLASH=0
+  NTC_DISP0_V=0; NTC_DISP0=0
+  NTC_NORTH_V=0; NTC_NORTH=0
+  NTC_SOC_V=0; NTC_SOC=0
+
+  SOC_VALID=0
+  SOC_PCT=0
+  CHARGER_ONLINE=0
+
+  for _rs_tz in "$SYS_THERMAL_DIR"/thermal_zone*; do
+    [ -d "$_rs_tz" ] || continue
+    _rs_type="$(read_line_trimmed "$_rs_tz/type")"
+    _rs_temp="$(read_line_trimmed "$_rs_tz/temp")"
+    is_signed_int "$_rs_temp" || continue
+    # Skip THERMAL_TEMP_INVALID (-274000) and out-of-range bogus reads
+    if [ "$_rs_temp" -le -200000 ] || [ "$_rs_temp" -ge 200000 ]; then
+      continue
+    fi
+
+    case "$_rs_type" in
+      battery-thermal|max77779-battery|battery)
+        if [ "$BAT_VALID" -eq 0 ] || [ "$_rs_temp" -gt "$BAT_MC" ]; then
+          BAT_MC="$_rs_temp"
+          BAT_VALID=1
+        fi
+        ;;
+      big-thermal|big|big-mid-thermal|big-mid|mid-thermal|mid|little-thermal|little|gpu-thermal|gpu|mem-thermal|mem)
+        if [ "$MAX_DIE_VALID" -eq 0 ] || [ "$_rs_temp" -gt "$MAX_DIE_MC" ]; then
+          MAX_DIE_MC="$_rs_temp"
+          MAX_DIE_VALID=1
+          MAX_DIE_ZONE="$_rs_type"
+        fi
+        ;;
+      rfpa-thermal|rfpa_therm) NTC_RFPA="$_rs_temp"; NTC_RFPA_V=1 ;;
+      quiet-thermal|quiet_therm) NTC_QUIET="$_rs_temp"; NTC_QUIET_V=1 ;;
+      chg-thermal|charging_therm) NTC_CHG="$_rs_temp"; NTC_CHG_V=1 ;;
+      usb-pwr-thermal|usb_pwr_therm) NTC_USBPWR="$_rs_temp"; NTC_USBPWR_V=1 ;;
+      flash-thermal|flash_therm) NTC_FLASH="$_rs_temp"; NTC_FLASH_V=1 ;;
+      disp0-thermal|disp0_therm) NTC_DISP0="$_rs_temp"; NTC_DISP0_V=1 ;;
+      north-thermal|north_therm) NTC_NORTH="$_rs_temp"; NTC_NORTH_V=1 ;;
+      soc-thermal|soc_therm) NTC_SOC="$_rs_temp"; NTC_SOC_V=1 ;;
+    esac
+  done
+
+  _rs_bdir="$SYS_POWER_SUPPLY_DIR/$BATTERY_PSY_NAME"
+  if [ -d "$_rs_bdir" ]; then
+    _rs_cap="$(read_line_trimmed "$_rs_bdir/capacity")"
+    if is_uint "$_rs_cap" && [ "$_rs_cap" -le 100 ]; then
+      SOC_PCT="$_rs_cap"
+      SOC_VALID=1
+    fi
+    if [ "$BAT_VALID" -eq 0 ]; then
+      _rs_bt="$(read_line_trimmed "$_rs_bdir/temp")"
+      if is_signed_int "$_rs_bt" && [ "$_rs_bt" -gt -2000 ] && [ "$_rs_bt" -lt 2000 ]; then
+        BAT_MC=$(( _rs_bt * 100 ))
+        BAT_VALID=1
+      fi
+    fi
+  fi
+
+  _rs_cdir="$SYS_POWER_SUPPLY_DIR/$CHARGER_PSY_NAME"
+  if [ -d "$_rs_cdir" ]; then
+    _rs_on="$(read_line_trimmed "$_rs_cdir/online")"
+    if [ "$_rs_on" = "1" ]; then
+      CHARGER_ONLINE=1
+    fi
+  fi
+}
+
+compute_virtual_skin() {
+  SKIN_VALID=0
+  SKIN_MC=0
+  SKIN_SOURCE="none"
+
+  if [ "$NTC_RFPA_V" -eq 1 ] && [ "$NTC_QUIET_V" -eq 1 ] && \
+     [ "$NTC_CHG_V" -eq 1 ] && [ "$NTC_USBPWR_V" -eq 1 ] && \
+     [ "$NTC_FLASH_V" -eq 1 ] && [ "$NTC_DISP0_V" -eq 1 ] && \
+     [ "$NTC_NORTH_V" -eq 1 ] && [ "$NTC_SOC_V" -eq 1 ]; then
+    _s0=$(( (10*NTC_RFPA + 42*NTC_QUIET + 22*NTC_CHG + 351*NTC_USBPWR + 4*NTC_FLASH + 401*NTC_DISP0 + 143*NTC_NORTH + 35*NTC_SOC) / 1000 + 855 ))
+    _s1=$(( (40*NTC_RFPA + 281*NTC_QUIET + 58*NTC_CHG + 46*NTC_USBPWR + 300*NTC_FLASH + 253*NTC_DISP0 + 21*NTC_NORTH + 2*NTC_SOC) / 1000 + 28 ))
+    _s2=$(( (29*NTC_RFPA + 123*NTC_QUIET + 21*NTC_CHG + 254*NTC_USBPWR + 329*NTC_FLASH + 48*NTC_DISP0 + 197*NTC_NORTH + 1*NTC_SOC) / 1000 + 404 ))
+    _s3=$(( (123*NTC_RFPA + 7*NTC_QUIET + 6*NTC_CHG + 260*NTC_USBPWR + 308*NTC_FLASH + 14*NTC_DISP0 + 254*NTC_NORTH + 29*NTC_SOC) / 1000 + 313 ))
+    _s4=$(( (69*NTC_RFPA + 11*NTC_QUIET + 162*NTC_CHG + 181*NTC_USBPWR + 354*NTC_FLASH + 145*NTC_DISP0 + 45*NTC_NORTH + 32*NTC_SOC) / 1000 + 61 ))
+    _s5=$(( (240*NTC_RFPA + 28*NTC_QUIET + 2*NTC_CHG + 242*NTC_USBPWR + 254*NTC_FLASH + 98*NTC_DISP0 + 134*NTC_NORTH + 1*NTC_SOC) / 1000 + 21 ))
+    _s6=$(( (100*NTC_RFPA + 83*NTC_QUIET + 4*NTC_CHG + 624*NTC_USBPWR + 61*NTC_FLASH + 11*NTC_DISP0 + 87*NTC_NORTH + 29*NTC_SOC) / 1000 + 552 ))
+    _s7=$(( (8*NTC_RFPA + 26*NTC_QUIET + 13*NTC_CHG + 121*NTC_USBPWR + 317*NTC_FLASH + 192*NTC_DISP0 + 321*NTC_NORTH + 2*NTC_SOC) / 1000 + 295 ))
+
+    _raw="$_s0"
+    for _sv in "$_s1" "$_s2" "$_s3" "$_s4" "$_s5" "$_s6" "$_s7"; do
+      if [ "$_sv" -gt "$_raw" ]; then
+        _raw="$_sv"
+      fi
+    done
+
+    if [ "$EMA_SKIN_VALID" -eq 1 ]; then
+      _ema=$(( (4 * _raw + 6 * EMA_SKIN_MC) / 10 ))
+    else
+      _ema="$_raw"
+    fi
+    EMA_SKIN_MC="$_ema"
+    EMA_SKIN_VALID=1
+
+    # Never allow EMA lag to mask emergency/critical skin temperatures
+    if [ "$_raw" -ge "$SKIN_EMERG_MC" ] && [ "$_raw" -gt "$_ema" ]; then
+      SKIN_MC="$_raw"
+    else
+      SKIN_MC="$_ema"
+    fi
+    SKIN_VALID=1
+    SKIN_SOURCE="ntc8"
+  elif [ "$BAT_VALID" -eq 1 ]; then
+    _p1=$(( BAT_MC + 2000 ))
+    if [ "$MAX_DIE_VALID" -eq 1 ]; then
+      _p2=$(( (MAX_DIE_MC + 3 * BAT_MC) / 4 ))
+      if [ "$_p2" -gt "$_p1" ]; then
+        SKIN_MC="$_p2"
+      else
+        SKIN_MC="$_p1"
+      fi
+    else
+      SKIN_MC="$_p1"
+    fi
+    SKIN_VALID=1
+    SKIN_SOURCE="proxy"
+  fi
+}
+
+evaluate_usbc_overheat() {
+  _eu_now="$1"
+  _eu_hot=0
+
+  if [ "$NTC_USBPWR_V" -eq 1 ]; then
+    if [ "$NTC_USBPWR" -ge "$USBC_ABS_MC" ]; then
+      _eu_hot=1
+    elif [ "$NTC_USBPWR" -ge "$USBC_DIFF_MC" ]; then
+      if [ "$NTC_CHG_V" -eq 0 ]; then
+        _eu_hot=1
+      elif [ $(( NTC_USBPWR - NTC_CHG )) -ge "$USBC_DELTA_MC" ]; then
+        _eu_hot=1
+      else
+        # Match kernel 52 C passive cutoff conservatively
+        _eu_hot=1
+      fi
+    fi
+
+    if [ "$_eu_hot" -eq 1 ]; then
+      if [ "$USBC_ALERT_ACTIVE" -eq 0 ]; then
+        log_msg "CRITICAL USBC_OVERHEAT usb_pwr=$(fmt_mc "$NTC_USBPWR") chg=$(fmt_mc "$NTC_CHG")(v=${NTC_CHG_V})"
+      fi
+      USBC_ALERT_ACTIVE=1
+      USBC_COOL_SINCE=0
+    elif [ "$USBC_ALERT_ACTIVE" -eq 1 ]; then
+      if [ "$NTC_USBPWR" -le "$USBC_RELEASE_MC" ]; then
+        if [ "$USBC_COOL_SINCE" -eq 0 ]; then
+          USBC_COOL_SINCE="$_eu_now"
+        elif [ $(( _eu_now - USBC_COOL_SINCE )) -ge "$USBC_RELEASE_SEC" ]; then
+          USBC_ALERT_ACTIVE=0
+          USBC_COOL_SINCE=0
+          log_msg "USBC_OVERHEAT cleared usb_pwr=$(fmt_mc "$NTC_USBPWR")"
+        fi
+      else
+        USBC_COOL_SINCE=0
+      fi
+    fi
+  fi
+}
+
+evaluate_defender_and_bypass() {
+  _edb_now="$1"
+
+  # Battery Defender dwell tracking
+  if [ "$BAT_VALID" -eq 1 ]; then
+    if [ "$BAT_MC" -ge "$DEFENDER_IMMEDIATE_BAT_MC" ]; then
+      DEFENDER_ACTIVE=1
+      DEFENDER_COOL_SINCE=0
+      if [ "$DEFENDER_WARM_SINCE" -eq 0 ]; then
+        DEFENDER_WARM_SINCE="$_edb_now"
+      fi
+    elif [ "$BAT_MC" -ge "$DEFENDER_DWELL_BAT_MC" ]; then
+      DEFENDER_COOL_SINCE=0
+      if [ "$DEFENDER_WARM_SINCE" -eq 0 ]; then
+        DEFENDER_WARM_SINCE="$_edb_now"
+      elif [ $(( _edb_now - DEFENDER_WARM_SINCE )) -ge "$DEFENDER_DWELL_SEC" ]; then
+        DEFENDER_ACTIVE=1
+      fi
+    else
+      DEFENDER_WARM_SINCE=0
+      if [ "$DEFENDER_ACTIVE" -eq 1 ]; then
+        if [ "$BAT_MC" -le "$DEFENDER_RELEASE_BAT_MC" ]; then
+          if [ "$DEFENDER_COOL_SINCE" -eq 0 ]; then
+            DEFENDER_COOL_SINCE="$_edb_now"
+          elif [ $(( _edb_now - DEFENDER_COOL_SINCE )) -ge "$DEFENDER_RELEASE_SEC" ]; then
+            DEFENDER_ACTIVE=0
+            DEFENDER_COOL_SINCE=0
+          fi
+        else
+          DEFENDER_COOL_SINCE=0
+        fi
+      fi
+    fi
+  fi
+
+  # 80% / 75% continuous-USB bypass hysteresis (fail-closed if SoC missing)
+  _edb_stop="$CHARGE_STOP_SOC"
+  if [ "$DEFENDER_ACTIVE" -eq 1 ] && [ "$_edb_stop" -gt "$CHARGE_START_SOC" ]; then
+    _edb_stop="$CHARGE_START_SOC"
+  fi
+
+  if [ "$SOC_VALID" -eq 0 ]; then
+    SOC_BYPASS_LATCHED=1
+  elif [ "$SOC_PCT" -ge "$_edb_stop" ]; then
+    SOC_BYPASS_LATCHED=1
+  elif [ "$SOC_PCT" -le "$CHARGE_START_SOC" ] && [ "$DEFENDER_ACTIVE" -eq 0 ]; then
+    SOC_BYPASS_LATCHED=0
+  fi
+}
+
+evaluate_policy() {
+  SENSOR_FAILSAFE=0
+  if [ "$BAT_VALID" -eq 0 ] || [ "$MAX_DIE_VALID" -eq 0 ]; then
+    SENSOR_FAILSAFE=1
+  fi
+
+  # Determine thermal tier
+  if { [ "$SKIN_VALID" -eq 1 ] && [ "$SKIN_MC" -ge "$SKIN_CRIT_MC" ]; } || \
+     { [ "$BAT_VALID" -eq 1 ] && [ "$BAT_MC" -ge "$BAT_CRIT_MC" ]; } || \
+     { [ "$MAX_DIE_VALID" -eq 1 ] && [ "$MAX_DIE_MC" -ge "$DIE_CRIT_MC" ]; }; then
+    TIER="CRITICAL"
+  elif { [ "$SKIN_VALID" -eq 1 ] && [ "$SKIN_MC" -ge "$SKIN_EMERG_MC" ]; } || \
+       { [ "$BAT_VALID" -eq 1 ] && [ "$BAT_MC" -ge "$BAT_EMERG_MC" ]; } || \
+       { [ "$MAX_DIE_VALID" -eq 1 ] && [ "$MAX_DIE_MC" -ge "$DIE_EMERG_MC" ]; }; then
+    TIER="EMERGENCY"
+  elif { [ "$SKIN_VALID" -eq 1 ] && [ "$SKIN_MC" -ge "$SKIN_HOT_MC" ]; } || \
+       { [ "$BAT_VALID" -eq 1 ] && [ "$BAT_MC" -ge "$BAT_HOT_MC" ]; } || \
+       { [ "$MAX_DIE_VALID" -eq 1 ] && [ "$MAX_DIE_MC" -ge "$DIE_HOT_MC" ]; } || \
+       { [ "$BAT_VALID" -eq 0 ] && [ "$MAX_DIE_VALID" -eq 0 ]; }; then
+    TIER="HOT"
+  elif { [ "$SKIN_VALID" -eq 1 ] && [ "$SKIN_MC" -ge "$SKIN_WARM_MC" ]; } || \
+       { [ "$BAT_VALID" -eq 1 ] && [ "$BAT_MC" -ge "$BAT_WARM_MC" ]; } || \
+       { [ "$MAX_DIE_VALID" -eq 1 ] && [ "$MAX_DIE_MC" -ge "$DIE_WARM_MC" ]; } || \
+       [ "$DEFENDER_ACTIVE" -eq 1 ] || [ "$BAT_VALID" -eq 0 ]; then
+    TIER="WARM"
+  else
+    TIER="STEADY"
+  fi
+
+  # Compute CPU/GPU/display targets
+  GPU_TARGET_HZ=0
+  BACKLIGHT_CAP_PCT=100
+  case "$TIER" in
+    CRITICAL|EMERGENCY)
+      TARGET_LIT="$EMERG_ALL_KHZ"
+      TARGET_MID="$EMERG_ALL_KHZ"
+      TARGET_BIG="$EMERG_ALL_KHZ"
+      GPU_TARGET_HZ="$GPU_EMERG_HZ"
+      BACKLIGHT_CAP_PCT=0
+      ;;
+    HOT)
+      TARGET_LIT="$HOT_ALL_KHZ"
+      TARGET_MID="$HOT_ALL_KHZ"
+      TARGET_BIG="$HOT_ALL_KHZ"
+      GPU_TARGET_HZ="$GPU_HOT_HZ"
+      BACKLIGHT_CAP_PCT=40
+      ;;
+    WARM)
+      TARGET_LIT="$WARM_LIT_KHZ"
+      TARGET_MID="$WARM_MID_KHZ"
+      TARGET_BIG="$WARM_BIG_KHZ"
+      BACKLIGHT_CAP_PCT=60
+      ;;
+    *)
+      TARGET_LIT="$STEADY_LIT_KHZ"
+      TARGET_MID="$STEADY_MID_KHZ"
+      TARGET_BIG="$STEADY_BIG_KHZ"
+      ;;
+  esac
+
+  # Compute power_supply charger request (strictest-wins; never touches cdev)
+  WANT_BEHAVIOUR="auto"
+  WANT_ICL_UA="$ICL_NOMINAL_UA"
+
+  if [ "$USBC_ALERT_ACTIVE" -eq 1 ]; then
+    WANT_BEHAVIOUR="inhibit-charge"
+    WANT_ICL_UA=0
+  else
+    if [ "$TIER" = "CRITICAL" ] || [ "$TIER" = "EMERGENCY" ] || \
+       [ "$TIER" = "HOT" ] || [ "$DEFENDER_ACTIVE" -eq 1 ] || \
+       [ "$SOC_BYPASS_LATCHED" -eq 1 ] || [ "$BAT_VALID" -eq 0 ] || \
+       [ "$SOC_VALID" -eq 0 ]; then
+      WANT_BEHAVIOUR="inhibit-charge"
+    fi
+    if [ "$TIER" = "WARM" ] || [ "$BAT_VALID" -eq 0 ]; then
+      WANT_ICL_UA="$ICL_WARM_UA"
+    fi
+    if [ "$SENSOR_FAILSAFE" -eq 1 ] && [ "$WANT_ICL_UA" -gt "$ICL_FAILSAFE_UA" ]; then
+      WANT_ICL_UA="$ICL_FAILSAFE_UA"
+    fi
+  fi
+}
+
+apply_charger_policy() {
+  _acp_dir="$SYS_POWER_SUPPLY_DIR/$CHARGER_PSY_NAME"
+  [ -d "$_acp_dir" ] || return 0
+
+  # Never write cooling_device*/cur_state; use power_supply interface only.
+  if [ -w "$_acp_dir/input_current_limit" ]; then
+    _acp_cur_icl="$(read_line_trimmed "$_acp_dir/input_current_limit")"
+    if [ "$_acp_cur_icl" != "$WANT_ICL_UA" ]; then
+      printf '%s\n' "$WANT_ICL_UA" > "$_acp_dir/input_current_limit" 2>/dev/null || true
+    fi
+  fi
+
+  if [ -w "$_acp_dir/charge_behaviour" ]; then
+    _acp_cur_beh="$(read_line_trimmed "$_acp_dir/charge_behaviour")"
+    case "$_acp_cur_beh" in
+      *"[$WANT_BEHAVIOUR]"*|"$WANT_BEHAVIOUR") ;;
+      *)
+        printf '%s\n' "$WANT_BEHAVIOUR" > "$_acp_dir/charge_behaviour" 2>/dev/null || true
+        ;;
+    esac
+  fi
+}
+
+policy_role() {
+  _pr_name="$(basename "$1")"
+  case "$_pr_name" in
+    policy0|policy1) printf 'little'; return 0 ;;
+    policy2|policy3|policy4|policy5|policy6) printf 'mid'; return 0 ;;
+    policy7) printf 'big'; return 0 ;;
+  esac
+  printf 'mid'
+}
+
+resolve_cap_khz() {
+  _rc_dir="$1"
+  _rc_target="$2"
+  _rc_cmin="$(read_line_trimmed "$_rc_dir/cpuinfo_min_freq")"
+  _rc_cmax="$(read_line_trimmed "$_rc_dir/cpuinfo_max_freq")"
+  is_uint "$_rc_cmin" || _rc_cmin=0
+  is_uint "$_rc_cmax" || _rc_cmax=99999999
+
+  if [ -r "$_rc_dir/scaling_available_frequencies" ]; then
+    _rc_avail="$(tr '\r\n' '  ' < "$_rc_dir/scaling_available_frequencies" 2>/dev/null || true)"
+    if [ -n "$_rc_avail" ]; then
+      _rc_low=""
+      _rc_high=""
+      _rc_best=""
+      # shellcheck disable=SC2086
+      for _rc_f in $_rc_avail; do
+        is_uint "$_rc_f" || continue
+        if [ -z "$_rc_low" ] || [ "$_rc_f" -lt "$_rc_low" ]; then _rc_low="$_rc_f"; fi
+        if [ -z "$_rc_high" ] || [ "$_rc_f" -gt "$_rc_high" ]; then _rc_high="$_rc_f"; fi
+        if [ "$_rc_target" -gt 0 ] && [ "$_rc_f" -le "$_rc_target" ]; then
+          if [ -z "$_rc_best" ] || [ "$_rc_f" -gt "$_rc_best" ]; then _rc_best="$_rc_f"; fi
+        fi
+      done
+      if [ "$_rc_target" -le 0 ]; then
+        printf '%s' "${_rc_high:-$_rc_cmax}"
+        return 0
+      fi
+      if [ -n "$_rc_best" ]; then
+        printf '%s' "$_rc_best"
+        return 0
+      fi
+      if [ -n "$_rc_low" ]; then
+        printf '%s' "$_rc_low"
+        return 0
+      fi
+    fi
+  fi
+
+  if [ "$_rc_target" -le 0 ]; then
+    printf '%s' "$_rc_cmax"
+  elif [ "$_rc_target" -lt "$_rc_cmin" ]; then
+    printf '%s' "$_rc_cmin"
+  elif [ "$_rc_target" -gt "$_rc_cmax" ]; then
+    printf '%s' "$_rc_cmax"
+  else
+    printf '%s' "$_rc_target"
+  fi
+}
+
+apply_cpu_caps() {
+  POLICY_CAPS_SUMMARY=""
+  for _acc_dir in "$SYS_CPUFREQ_DIR"/policy*; do
+    [ -d "$_acc_dir" ] || continue
+    _acc_name="$(basename "$_acc_dir")"
+    case "$(policy_role "$_acc_dir")" in
+      big) _acc_target="$TARGET_BIG" ;;
+      mid) _acc_target="$TARGET_MID" ;;
+      *) _acc_target="$TARGET_LIT" ;;
+    esac
+    _acc_res="$(resolve_cap_khz "$_acc_dir" "$_acc_target")"
+    is_uint "$_acc_res" || continue
+
+    _acc_min="$(read_line_trimmed "$_acc_dir/scaling_min_freq")"
+    if is_uint "$_acc_min" && [ "$_acc_min" -gt "$_acc_res" ] && [ -w "$_acc_dir/scaling_min_freq" ]; then
+      printf '%s\n' "$_acc_res" > "$_acc_dir/scaling_min_freq" 2>/dev/null || true
+    fi
+    _acc_max="$(read_line_trimmed "$_acc_dir/scaling_max_freq")"
+    if [ "$_acc_max" != "$_acc_res" ] && [ -w "$_acc_dir/scaling_max_freq" ]; then
+      printf '%s\n' "$_acc_res" > "$_acc_dir/scaling_max_freq" 2>/dev/null || true
+    fi
+    if [ -n "$POLICY_CAPS_SUMMARY" ]; then
+      POLICY_CAPS_SUMMARY="${POLICY_CAPS_SUMMARY},${_acc_name}:${_acc_res}"
+    else
+      POLICY_CAPS_SUMMARY="${_acc_name}:${_acc_res}"
+    fi
+  done
+}
+
+apply_gpu_caps() {
+  GPU_CAP_SUMMARY="none"
+  for _agc_dir in "$SYS_DEVFREQ_DIR"/*; do
+    [ -d "$_agc_dir" ] || continue
+    _agc_base="$(basename "$_agc_dir")"
+    case "$_agc_base" in
+      *gpu*|*34f00000*) ;;
+      *) continue ;;
+    esac
+    [ -w "$_agc_dir/max_freq" ] || continue
+
+    _agc_avail=""
+    if [ -r "$_agc_dir/available_frequencies" ]; then
+      _agc_avail="$(tr '\r\n' '  ' < "$_agc_dir/available_frequencies" 2>/dev/null || true)"
+    fi
+    _agc_pick=""
+    _agc_low=""
+    _agc_high=""
+    if [ -n "$_agc_avail" ]; then
+      # shellcheck disable=SC2086
+      for _agc_f in $_agc_avail; do
+        is_uint "$_agc_f" || continue
+        if [ -z "$_agc_low" ] || [ "$_agc_f" -lt "$_agc_low" ]; then _agc_low="$_agc_f"; fi
+        if [ -z "$_agc_high" ] || [ "$_agc_f" -gt "$_agc_high" ]; then _agc_high="$_agc_f"; fi
+        if [ "$GPU_TARGET_HZ" -gt 0 ] && [ "$_agc_f" -le "$GPU_TARGET_HZ" ]; then
+          if [ -z "$_agc_pick" ] || [ "$_agc_f" -gt "$_agc_pick" ]; then _agc_pick="$_agc_f"; fi
+        fi
+      done
+    fi
+
+    if [ "$GPU_TARGET_HZ" -le 0 ]; then
+      _agc_val="${_agc_high:-0}"
+    elif [ -n "$_agc_pick" ]; then
+      _agc_val="$_agc_pick"
+    elif [ -n "$_agc_low" ]; then
+      _agc_val="$_agc_low"
+    else
+      _agc_val="$GPU_TARGET_HZ"
+    fi
+
+    if is_uint "$_agc_val" && [ "$_agc_val" -gt 0 ]; then
+      printf '%s\n' "$_agc_val" > "$_agc_dir/max_freq" 2>/dev/null || true
+      GPU_CAP_SUMMARY="${_agc_base}:${_agc_val}"
+    fi
+  done
+}
+
+apply_display_cap() {
+  if [ "$BACKLIGHT_CAP_PCT" -eq 0 ] && [ -n "$DPMS_CMD" ]; then
+    sh -c "$DPMS_CMD" 2>/dev/null || true
+  fi
+  [ "$BACKLIGHT_CAP_PCT" -lt 100 ] || return 0
+
+  for _adc_bl in "$SYS_BACKLIGHT_DIR"/*; do
+    [ -d "$_adc_bl" ] || continue
+    [ -w "$_adc_bl/brightness" ] || continue
+    _adc_max="$(read_line_trimmed "$_adc_bl/max_brightness")"
+    _adc_cur="$(read_line_trimmed "$_adc_bl/brightness")"
+    if ! is_uint "$_adc_max" || ! is_uint "$_adc_cur"; then
+      continue
+    fi
+    _adc_lim=$(( _adc_max * BACKLIGHT_CAP_PCT / 100 ))
+    if [ "$_adc_cur" -gt "$_adc_lim" ]; then
+      printf '%s\n' "$_adc_lim" > "$_adc_bl/brightness" 2>/dev/null || true
+    fi
+  done
+}
+
+kill_one_pid() {
+  if [ -n "$KILL_CMD" ]; then
+    sh -c "$KILL_CMD" _ "$1" "$2" 2>/dev/null || true
+  else
+    kill -9 "$1" 2>/dev/null || true
+  fi
+}
+
+kill_heavy_procs() {
+  KILLED_COUNT=0
+  KILLED_LIST=""
+  for _khp_p in "$PROC_DIR"/[0-9]*; do
+    [ -d "$_khp_p" ] || continue
+    _khp_pid="${_khp_p##*/}"
+    [ "$_khp_pid" != "$$" ] || continue
+    [ "$_khp_pid" != "${PPID:-}" ] || continue
+
+    _khp_comm="$(read_line_trimmed "$_khp_p/comm")"
+    [ -n "$_khp_comm" ] || continue
+    _khp_cmd=""
+    if [ -r "$_khp_p/cmdline" ]; then
+      _khp_cmd="$(tr '\0' ' ' < "$_khp_p/cmdline" 2>/dev/null || true)"
+    fi
+    _khp_argv0="${_khp_cmd%% *}"
+    _khp_argv0_base="${_khp_argv0##*/}"
+
+    _khp_match=0
+    case "$_khp_comm" in
+      llama-*|stress-ng|sysbench|vkmark|glmark2*)
+        _khp_match=1
+        ;;
+    esac
+    if [ "$_khp_match" -eq 0 ] && [ -n "$_khp_argv0_base" ]; then
+      case "$_khp_argv0_base" in
+        llama-*|stress-ng|sysbench|vkmark|glmark2*)
+          _khp_match=1
+          ;;
+      esac
+    fi
+
+    if [ "$_khp_match" -eq 1 ]; then
+      kill_one_pid "$_khp_pid" "$_khp_comm"
+      KILLED_COUNT=$(( KILLED_COUNT + 1 ))
+      if [ -n "$KILLED_LIST" ]; then
+        KILLED_LIST="${KILLED_LIST},${_khp_comm}:${_khp_pid}"
+      else
+        KILLED_LIST="${_khp_comm}:${_khp_pid}"
+      fi
+    fi
+  done
+}
+
+write_shutdown_record() {
+  _wsr_epoch="${1:-$(now_epoch)}"
+  _wsr_dir="$(dirname "$SHUTDOWN_RECORD_FILE")"
+  mkdir -p "$_wsr_dir" 2>/dev/null || true
+  _wsr_tmp="${SHUTDOWN_RECORD_FILE}.tmp.$$"
+  printf '{"epoch":%d,"timestamp":"%s","tier":"%s","battery_mc":%d,"battery_valid":%d,"max_die_mc":%d,"max_die_valid":%d,"skin_mc":%d,"skin_valid":%d,"skin_source":"%s","usb_pwr_mc":%d,"usbc_alert":%d,"soc_pct":%d}\n' \
+    "$_wsr_epoch" "$(now_utc)" "$TIER" "$BAT_MC" "$BAT_VALID" "$MAX_DIE_MC" "$MAX_DIE_VALID" \
+    "$SKIN_MC" "$SKIN_VALID" "$SKIN_SOURCE" "$NTC_USBPWR" "$USBC_ALERT_ACTIVE" \
+    "$SOC_PCT" > "$_wsr_tmp"
+  mv -f "$_wsr_tmp" "$SHUTDOWN_RECORD_FILE"
+}
+
+evaluate_boot_grace() {
+  _ebg_now="$1"
+  BOOT_GRACE_ACTIVE=0
+  [ -r "$SHUTDOWN_RECORD_FILE" ] || return 0
+  if [ -r "${PROC_DIR}/uptime" ]; then
+    _ebg_up="$(read_line_trimmed "${PROC_DIR}/uptime")"
+    _ebg_up="${_ebg_up%% *}"
+    _ebg_up="${_ebg_up%%.*}"
+    if is_uint "$_ebg_up" && [ "$_ebg_up" -lt "$CRITICAL_BOOT_GRACE_SEC" ]; then
+      BOOT_GRACE_ACTIVE=1
+      return 0
+    fi
+  fi
+  _ebg_rec="$(read_line_trimmed "$SHUTDOWN_RECORD_FILE")"
+  case "$_ebg_rec" in
+    *'"epoch":'*)
+      _ebg_ep="${_ebg_rec#*\"epoch\":}"
+      _ebg_ep="${_ebg_ep%%[!0-9]*}"
+      if is_uint "$_ebg_ep" && [ "$_ebg_now" -ge "$_ebg_ep" ] && \
+         [ $((_ebg_now - _ebg_ep)) -lt "$CRITICAL_BOOT_GRACE_SEC" ]; then
+        BOOT_GRACE_ACTIVE=1
+      fi
+      ;;
+  esac
+}
+
+write_state() {
+  _ws_dir="$(dirname "$STATE_FILE")"
+  mkdir -p "$_ws_dir" 2>/dev/null || true
+  _ws_tmp="${STATE_FILE}.tmp.$$"
+  {
+    printf 'timestamp=%s\n' "$(now_utc)"
+    printf 'tier=%s\n' "$TIER"
+    printf 'bat_valid=%s\n' "$BAT_VALID"
+    printf 'bat_mc=%s\n' "$BAT_MC"
+    printf 'max_die_valid=%s\n' "$MAX_DIE_VALID"
+    printf 'max_die_mc=%s\n' "$MAX_DIE_MC"
+    printf 'max_die_zone=%s\n' "${MAX_DIE_ZONE:-none}"
+    printf 'skin_valid=%s\n' "$SKIN_VALID"
+    printf 'skin_mc=%s\n' "$SKIN_MC"
+    printf 'skin_source=%s\n' "$SKIN_SOURCE"
+    printf 'usb_pwr_valid=%s\n' "$NTC_USBPWR_V"
+    printf 'usb_pwr_mc=%s\n' "$NTC_USBPWR"
+    printf 'usbc_alert=%s\n' "$USBC_ALERT_ACTIVE"
+    printf 'soc_valid=%s\n' "$SOC_VALID"
+    printf 'soc_pct=%s\n' "$SOC_PCT"
+    printf 'soc_bypass_latched=%s\n' "$SOC_BYPASS_LATCHED"
+    printf 'defender_active=%s\n' "$DEFENDER_ACTIVE"
+    printf 'want_behaviour=%s\n' "$WANT_BEHAVIOUR"
+    printf 'want_icl_ua=%s\n' "$WANT_ICL_UA"
+    printf 'policy_caps_khz=%s\n' "${POLICY_CAPS_SUMMARY:-none}"
+    printf 'gpu_cap_hz=%s\n' "${GPU_CAP_SUMMARY:-none}"
+    printf 'killed_count=%s\n' "$KILLED_COUNT"
+    printf 'critical_streak=%s\n' "$CRITICAL_STREAK"
+    printf 'boot_grace=%s\n' "$BOOT_GRACE_ACTIVE"
+  } > "$_ws_tmp"
+  mv -f "$_ws_tmp" "$STATE_FILE"
+}
+
+run_cycle() {
+  _rc_now="$(now_epoch)"
+  load_persist
+  read_sensors
+  compute_virtual_skin
+  evaluate_usbc_overheat "$_rc_now"
+  evaluate_defender_and_bypass "$_rc_now"
+  evaluate_policy
+
+  apply_charger_policy
+  apply_cpu_caps
+  apply_gpu_caps
+  apply_display_cap
+
+  if [ "$TIER" = "CRITICAL" ]; then
+    CRITICAL_STREAK=$((CRITICAL_STREAK + 1))
+  else
+    CRITICAL_STREAK=0
+  fi
+  evaluate_boot_grace "$_rc_now"
+
+  KILLED_COUNT=0
+  KILLED_LIST=""
+  if [ "$TIER" = "EMERGENCY" ] || [ "$TIER" = "CRITICAL" ]; then
+    kill_heavy_procs
+  fi
+
+  save_persist
+  write_state
+
+  if [ "$TIER" != "$PREV_TIER" ]; then
+    log_msg "TIER ${PREV_TIER:-INIT} -> ${TIER} bat=$(fmt_mc "$BAT_MC")(v=${BAT_VALID}) die=$(fmt_mc "$MAX_DIE_MC")(v=${MAX_DIE_VALID}) skin=$(fmt_mc "$SKIN_MC")(${SKIN_SOURCE}) soc=${SOC_PCT}%(v=${SOC_VALID}) beh=${WANT_BEHAVIOUR} icl=${WANT_ICL_UA} usbc_alert=${USBC_ALERT_ACTIVE} killed=${KILLED_COUNT} crit_streak=${CRITICAL_STREAK} boot_grace=${BOOT_GRACE_ACTIVE}"
+    PREV_TIER="$TIER"
+  fi
+
+  if [ "$TIER" = "CRITICAL" ]; then
+    if [ "$BOOT_GRACE_ACTIVE" -eq 1 ]; then
+      log_msg "CRITICAL held off by ${CRITICAL_BOOT_GRACE_SEC}s post-thermal-shutdown boot grace"
+      return 0
+    fi
+    if [ "$CRITICAL_STREAK" -lt "$CRITICAL_CONSECUTIVE_REQUIRED" ]; then
+      log_msg "CRITICAL pending confirmation (${CRITICAL_STREAK}/${CRITICAL_CONSECUTIVE_REQUIRED})"
+      return 0
+    fi
+    write_shutdown_record "$_rc_now"
+    sh -c "$SYNC_CMD" 2>/dev/null || true
+    log_msg "CRITICAL SHUTDOWN invoking: $POWEROFF_CMD"
+    sh -c "$POWEROFF_CMD" || true
+    return 2
+  fi
+  return 0
+}
+
+log_msg "START thermal-charger-guard charger=${CHARGER_PSY_NAME} battery=${BATTERY_PSY_NAME}"
+
+while [ "$GUARD_STOP" -eq 0 ]; do
+  _rc=0
+  run_cycle || _rc=$?
+  if [ "$GUARD_ONCE" -eq 1 ] || [ "$_rc" -eq 2 ]; then
+    break
+  fi
+  _poll="$POLL_INTERVAL_IDLE"
+  if [ "$TIER" != "STEADY" ] || [ "$USBC_ALERT_ACTIVE" -eq 1 ] || \
+     [ "$DEFENDER_ACTIVE" -eq 1 ] || [ "$CHARGER_ONLINE" -eq 1 ]; then
+    _poll="$POLL_INTERVAL_ACTIVE"
+  fi
+  sleep "$_poll" &
+  _sleep_pid=$!
+  wait "$_sleep_pid" 2>/dev/null || true
+done
+
+log_msg "STOP tier=${PREV_TIER:-INIT}"

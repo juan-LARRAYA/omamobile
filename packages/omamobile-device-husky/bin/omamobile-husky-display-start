@@ -7,7 +7,9 @@
 # the display stays on simple-framebuffer. Only a load that never comes back
 # keeps the marker: the next boot finds it, leaves gs_decon alone and says
 # so; after reading the previous boot's log, run
-# "omamobile-husky-display-start --retry".
+# "omamobile-husky-display-start --retry". A restart of the phone in the
+# middle of a load is no hang: the unit's ExecStopPost (--stopped) then
+# removes the marker.
 #
 # The panel's DSI commands (gs_dsim_cmd.allow_tx, for brightness and
 # 120 Hz) are allowed only when the bootloader names the google-hk3 panel on
@@ -15,7 +17,7 @@
 # appended by the bootloader), and before gs_decon loads, since gs-decon
 # decides on 120 Hz at probe. As omamobile-tegu-graphics-start does for the
 # Pixel 9a's panel.
-#   omamobile-husky-display-start [--retry]
+#   omamobile-husky-display-start [--retry | --stopped]
 # OMAMOBILE_HUSKY_ROOT: a scratch root for the package tests (fake /sys, /proc).
 set -uo pipefail
 
@@ -63,10 +65,22 @@ panel_name() {
   echo ""
 }
 
+# ExecStopPost. Exit 143 is the trap below: this run wrote the marker, and the
+# driver call it was in returned after the SIGTERM. systemd calls a start that
+# ran into TimeoutStartSec "timeout" whatever its exit status, and a stop that
+# ended in SIGKILL "timeout" or "signal": those keep the marker.
+stopped() {
+  [[ ${SERVICE_RESULT:-} == exit-code && ${EXIT_STATUS:-} == 143 && -e $marker ]] || return 0
+  finish
+  log "stopped during the start (not a hang); the next boot starts the display"
+}
+finish() { rm -f "$marker"; sync -f "$state" 2>/dev/null || sync; }
+
 case ${1:-} in
   '') ;;
   --retry) rm -f "$marker" ;;
-  *) log "usage: omamobile-husky-display-start [--retry]"; exit 2 ;;
+  --stopped) stopped; exit 0 ;;
+  *) log "usage: omamobile-husky-display-start [--retry | --stopped]"; exit 2 ;;
 esac
 
 if [[ -e $marker ]]; then
@@ -84,6 +98,23 @@ if [[ ${1:-} != --retry ]] && loaded gs_decon; then
   exit 0
 fi
 
+# Loading gs_decon removes simpledrm, the framebuffer Plymouth draws on, and
+# Plymouth cannot draw on gs-decon (its DRM renderer finds no usable head
+# there), so the boot animation stops wherever it is. omarchy-trace runs
+# 0.6 s, so while plymouthd runs, give it that long first. This sits before
+# the hang marker, so a stall here is not blamed on the driver load.
+# OMAMOBILE_HUSKY_SPLASH_WAIT_MS: 0 turns it off; capped at 2000.
+splash_wait_ms=${OMAMOBILE_HUSKY_SPLASH_WAIT_MS:-700}
+[[ $splash_wait_ms =~ ^[0-9]+$ ]] || splash_wait_ms=700
+splash_wait_ms=$((10#$splash_wait_ms > 2000 ? 2000 : 10#$splash_wait_ms))
+if ((splash_wait_ms > 0)) && command -v plymouth >/dev/null && timeout 2 plymouth --ping 2>/dev/null; then
+  log "plymouthd is running: waiting ${splash_wait_ms} ms for the boot animation before gs_decon takes the panel"
+  sleep "$(printf '%d.%03d' $((splash_wait_ms / 1000)) $((splash_wait_ms % 1000)))"
+fi
+
+# bash runs this only once the current command has returned, so a load that
+# never does still ends in systemd's SIGKILL.
+trap 'exit 143' TERM
 mkdir -p "$state"
 printf '%s display\n' "$(date -Is)" > "$marker"
 sync -f "$marker" 2>/dev/null || sync
@@ -118,6 +149,5 @@ else
 fi
 
 # The load returned, so the marker is clear; --retry tries it again.
-rm -f "$marker"
-sync -f "$state" 2>/dev/null || sync
+finish
 exit $status

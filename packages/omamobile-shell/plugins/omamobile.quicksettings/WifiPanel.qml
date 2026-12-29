@@ -412,7 +412,7 @@ Item {
   // ---------------------------------------------------------------- surface
 
   property real reveal: opened ? 1 : 0
-  Behavior on reveal { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+  Behavior on reveal { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
 
   PanelWindow {
     id: window

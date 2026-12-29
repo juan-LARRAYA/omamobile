@@ -77,8 +77,10 @@ LOG=$LOGDIR/firstboot.log
 OMARCHY_PATH=${OMARCHY_PATH:-$ROOT/usr/share/omarchy}
 
 # Names a person can't take: the system's own, Omarchy's and this project's
-# (old and new), and Omarchy's reserved list (install/provisioning/setup-form.sh).
-RESERVED='^(root|alarm|omamobile|omandroid|omarchy|bin|daemon|mail|ftp|http|nobody|dbus|systemd-.*|tss|uuidd|alpm|git|avahi|cups|cups-browsed|lp|_talkd|polkitd|rtkit|qemu|brltty|gluster|rpc|libvirt-qemu|pcscd|nvidia-persistenced|sddm|builder|admin)$'
+# (old and new), Omarchy's reserved list (install/provisioning/setup-form.sh),
+# and groups the system makes: useradd makes a group of the user's name and refuses
+# one that exists.
+RESERVED='^(root|alarm|omamobile|omandroid|omarchy|bin|daemon|mail|ftp|http|nobody|dbus|systemd-.*|tss|uuidd|alpm|git|avahi|cups|cups-browsed|lp|_talkd|polkitd|rtkit|qemu|brltty|gluster|rpc|libvirt-qemu|pcscd|nvidia-persistenced|sddm|builder|admin|adm|audio|clock|disk|docker|empower|feedbackd|floppy|games|i2c|input|kmem|kvm|locate|lock|log|mem|network|optical|power|proc|render|rfkill|scanner|seat|sgx|smmsp|storage|sys|tty|users|utmp|uucp|video|wheel)$'
 USERNAME_RE='^[a-z_][a-z0-9_-]{0,31}$'
 HOSTNAME_RE='^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$'
 HASH_RE='^\$6\$(rounds=[0-9]{4,9}\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}$'
@@ -259,9 +261,9 @@ s_keyring() {
   if ((now < floor)); then
     date -u -s "@$floor" >/dev/null
   fi
-  if [[ ! -f $ROOT/etc/pacman.d/gnupg/trustdb.gpg ]]; then
-    pacman-key --init
-  fi
+  # Always: it only adds what is missing, and a run cut short can leave a
+  # keyring with trustdb.gpg but without the signing key --populate needs.
+  pacman-key --init
   pacman-key --populate
 }
 

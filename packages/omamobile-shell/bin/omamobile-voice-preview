@@ -24,8 +24,9 @@ rest starts the next chunk, so each pass stays short (about 0.5 s for up to
 Prints one JSON line per pass, {"text", "secs", "ms"}, or one status line
 and exits: {"status": "no-model" | "no-voxtype" | "no-audio"}. It ends on
 SIGTERM or SIGINT (the bar stops it when listening ends), when the capture
-ends, and after MAX_SECONDS whatever happens, so the microphone is never
-left open. The loop keeps that limit, and the kernel keeps a second one a
+ends, and a little after Voxtype's longest recording ([audio]
+max_duration_secs, see max_seconds) whatever happens, so the microphone is
+never left open. The loop keeps that limit, and the kernel keeps a second one a
 little later (an alarm with SIGALRM's default action), for a loop that no
 longer runs. --from WAV feeds a 16 kHz mono WAV (- for stdin) instead of the microphone, at
 --speed times real time: a check of the whole loop without recording.
@@ -54,7 +55,11 @@ CUT_FROM, CUT_TO = 2.5, 0.5
 FRAME = 0.05
 # int16 RMS below which a chunk is silence (Whisper invents words for it)
 SILENCE_RMS = 120
-MAX_SECONDS = 75
+# The loop ends this long after Voxtype's own limit for a recording, which is
+# 60 s unless the config says otherwise and 10 minutes at most in the bar's
+# settings.
+MARGIN = 15
+MIN_SECONDS, MAX_SECONDS = 60, 600
 # The kernel's limit comes this long after the loop's own: room for the pass
 # under way to end.
 LIMIT_MARGIN = 15
@@ -89,6 +94,23 @@ def daemon_model(config_text):
             if m:
                 return m.group(1)
     return "base.en"
+
+
+def max_seconds(config_text):
+    """How long the loop may run: [audio]'s max_duration_secs in the user's
+    voxtype config, kept between MIN_SECONDS and MAX_SECONDS, plus MARGIN."""
+    section, longest = "", MIN_SECONDS
+    for line in str(config_text or "").split("\n"):
+        line = line.strip()
+        m = re.match(r"^\[([^\]]+)\]$", line)
+        if m:
+            section = m.group(1).strip()
+            continue
+        m = re.match(r"^max_duration_secs\s*=\s*(\d+)", line)
+        if section == "audio" and m:
+            longest = int(m.group(1))
+            break
+    return min(max(longest, MIN_SECONDS), MAX_SECONDS) + MARGIN
 
 
 def pick_model(installed, config_text):
@@ -201,7 +223,7 @@ def nice_child():
 # bytecodes on every round of the loop. A SIGTERM that landed there blocked
 # the main thread for good while the capture thread went on: on a Pixel 9a
 # the microphone stayed open for 1 h 54 min, with the audio piling up in
-# memory, and the loop's MAX_SECONDS was no help, since the loop was the
+# memory, and the loop's own limit was no help, since the loop was the
 # thread that was blocked.
 STOP = [False]
 
@@ -227,16 +249,21 @@ def emit(obj):
 
 
 class Capture:
-    """The audio so far, filled by a thread."""
+    """The audio from the last commit on, filled by a thread."""
 
     def __init__(self):
         self.pcm = bytearray()
+        self.start = 0  # the sample pcm begins at
         self.lock = threading.Lock()
         self.ended = False
         self.proc = None
 
-    def snapshot(self):
+    def since(self, start):
+        """The audio from sample start on. What came before it is dropped: a
+        long recording would otherwise be copied whole on every look."""
         with self.lock:
+            del self.pcm[:(start - self.start) * BYTES]
+            self.start = start
             return bytes(self.pcm)
 
     def feed(self, read, pace=None):
@@ -327,7 +354,8 @@ def run(args):
     cap = Capture()
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
-    arm_limit(MAX_SECONDS + LIMIT_MARGIN)
+    limit = max_seconds(config_text)
+    arm_limit(limit + LIMIT_MARGIN)
 
     try:
         if args.get("from"):
@@ -340,9 +368,9 @@ def run(args):
 
     began = time.monotonic()
     committed, start, last_end, passes = "", 0, 0, 0
-    while not STOP[0] and time.monotonic() - began < MAX_SECONDS:
-        pcm = cap.snapshot()
-        total = len(pcm) // BYTES
+    while not STOP[0] and time.monotonic() - began < limit:
+        pcm = cap.since(start)
+        total = start + len(pcm) // BYTES
         step_now = plan(total, start, last_end, step)
         if step_now is None:
             if cap.ended:
@@ -352,10 +380,10 @@ def run(args):
             time.sleep(0.1)
             continue
         if step_now[0] == "commit":
-            end = quietest_cut(pcm, step_now[2], step_now[3])
+            end = start + quietest_cut(pcm, step_now[2] - start, step_now[3] - start)
         else:
             end = step_now[2]
-        piece = pcm[start * BYTES:end * BYTES]
+        piece = pcm[:(end - start) * BYTES]
         last_end = total
         if rms(piece) < SILENCE_RMS:
             if step_now[0] == "commit":
@@ -369,6 +397,10 @@ def run(args):
         if STOP[0]:
             break
         if text is None:
+            # The next pass catches up, but the chunk grows with each one that
+            # fails: past twice its length its words are given up.
+            if step_now[0] == "commit" and total - start >= 2 * COMMIT * RATE:
+                start = end
             continue
         passes += 1
         if step_now[0] == "commit":

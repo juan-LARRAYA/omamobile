@@ -110,9 +110,14 @@ for f in usr/bin/omamobile-bootctl usr/bin/reboot-to usr/bin/omamobile-boot-succ
          usr/lib/udev/rules.d/72-omamobile-feedbackd.rules \
          usr/bin/omamobile-bt-addr usr/lib/systemd/system/omamobile-bt-addr@.service usr/lib/udev/rules.d/80-omamobile-bt-addr.rules \
          usr/lib/modprobe.d/omamobile-bluetooth.conf \
-         usr/bin/omamobile-wifi-start usr/lib/systemd/system/omamobile-wifi.service usr/lib/modprobe.d/omamobile-wifi.conf; do
+         usr/bin/omamobile-wifi-start usr/lib/systemd/system/omamobile-wifi.service usr/lib/modprobe.d/omamobile-wifi.conf \
+         usr/bin/omamobile-touch-watchdog usr/lib/systemd/system/omamobile-touch-watchdog.service; do
   [[ -e $tmp/root/$f ]] || fail "install stages $f"
 done
+[[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-touch-watchdog.service") == ../omamobile-touch-watchdog.service ]] \
+  || fail "the touch watchdog is enabled by a vendor wants link"
+grep -qx 'ConditionPathExists=/etc/omamobile/touch-watchdog-enable' "$tmp/root/usr/lib/systemd/system/omamobile-touch-watchdog.service" \
+  || fail "the touch watchdog runs only when its owner enables it"
 [[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-boot-success.service") == ../omamobile-boot-success.service ]] \
   || fail "the boot-success unit is enabled by a vendor wants link"
 [[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-wifi.service") == ../omamobile-wifi.service ]] \
@@ -532,3 +537,37 @@ assert m.has_key('1c000000000000 0', 116) and m.has_key('1c000000000000 0', 114)
 assert not m.has_key('1c000000000000 0', 113) and not m.has_key('0', 116) and not m.has_key('', 116)
 PY
 pass "off-mode charging: the panel off, a short press ignored, Power held restarts, unplugged powers off, nothing outside a charger boot or with the phone up"
+
+# The address unit is for a controller (DEVTYPE host) only: a connection to a
+# device is hciN:HANDLE in the same subsystem (DEVTYPE link), and its unit
+# failed ("not a controller") at every connect.
+r=vendor/udev/rules.d/80-omamobile-bt-addr.rules
+grep -c '^ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci\[0-9\]\*", ENV{DEVTYPE}=="host", .*omamobile-bt-addr@%k\.service"$' "$r" >/dev/null ||
+  fail "the Bluetooth address rule matches controllers only (DEVTYPE host), not their connections"
+pass "the Bluetooth address rule matches controllers only, not their connections"
+
+# omamobile-camera-start --check-data: the camera data files the device tree names must exist
+# (omamobile#927). A fake device tree and firmware directory stand in for the phone's.
+cam_dt=$tmp/cam-dt; cam_fw=$tmp/cam-fw
+mkdir -p "$cam_dt/sensor-a" "$cam_dt/sensor-b" "$cam_dt/phy" "$cam_dt/touch" "$cam_fw/omamobile/camera"
+printf 'omamobile/camera/imx386-uw.bin\0' >"$cam_dt/sensor-a/firmware-name"
+printf 'omamobile/camera/s5kgn1-main.bin\0' >"$cam_dt/sensor-b/firmware-name"
+printf 'omamobile/camera/gs201-dcphy.bin\0' >"$cam_dt/phy/firmware-name"
+printf 'some/other/touch.bin\0' >"$cam_dt/touch/firmware-name"   # not camera data: never asked for
+cam() { OMAMOBILE_DT_BASE=$cam_dt OMAMOBILE_FW_DIR=$cam_fw bash bin/omamobile-camera-start --check-data; }
+rc=0; out=$(cam 2>&1) || rc=$?
+[[ $rc == 1 ]] && grep -cx 'omamobile-camera:   omamobile/camera/imx386-uw.bin' <<<"$out" >/dev/null \
+  && grep -cx 'omamobile-camera:   omamobile/camera/s5kgn1-main.bin' <<<"$out" >/dev/null \
+  && grep -cx 'omamobile-camera:   omamobile/camera/gs201-dcphy.bin' <<<"$out" >/dev/null \
+  && ! grep -q 'touch.bin' <<<"$out" && grep -c 'tools/phone-provision' <<<"$out" >/dev/null \
+  || fail "with no camera data every file the device tree names is listed, and nothing else: status $rc / $out"
+touch "$cam_fw/omamobile/camera/imx386-uw.bin" "$cam_fw/omamobile/camera/gs201-dcphy.bin"
+rc=0; out=$(cam 2>&1) || rc=$?
+[[ $rc == 1 ]] && grep -cx 'omamobile-camera:   omamobile/camera/s5kgn1-main.bin' <<<"$out" >/dev/null \
+  && ! grep -q 'imx386-uw.bin\|dcphy.bin' <<<"$out" || fail "only the file that is missing is listed: status $rc / $out"
+touch "$cam_fw/omamobile/camera/s5kgn1-main.bin"
+rc=0; out=$(cam 2>&1) || rc=$?
+[[ $rc == 0 && -z $out ]] || fail "with all the data there, nothing is said and it succeeds: status $rc / $out"
+rc=0; out=$(OMAMOBILE_DT_BASE=$tmp/no-such-dt OMAMOBILE_FW_DIR=$cam_fw bash bin/omamobile-camera-start --check-data 2>&1) || rc=$?
+[[ $rc == 0 && -z $out ]] || fail "no device tree to read: nothing to check, it succeeds: status $rc / $out"
+pass "omamobile-camera-start --check-data lists the camera data the device tree names and the phone lacks, fails then, and is silent when they are there"

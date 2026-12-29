@@ -11,14 +11,14 @@ cellular) works behind an opt-in flag with a per-phone EFS restore (see
 this repository. Fingerprint, cameras and NFC are not started.
 
 Kernel: SoC stack lives in the contributor fork
-[`mrlund/linux-omarchy-mobile`, tag `dodge-v3-20261101`][dodge-kernel-tag]
-(`6cc4b65df980`; subsystem-split; gpu2 + IPA), on the `omamobile` base from
-[derekross/linux-omamobile](https://github.com/derekross/linux-omamobile).
-Closed review history: [kernel #115](https://github.com/derekross/linux-omamobile/pull/115).
+[`mrlund/linux-omamobile`, tag `dodge-v4-20261220`][dodge-kernel-tag]
+(`367831f0d548`; s2idle, Oplus charging, IPA and IPsec), on the `omamobile` base from
+[omamobile/linux-omamobile](https://github.com/omamobile/linux-omamobile).
+Closed review history: [kernel #115](https://github.com/omamobile/linux-omamobile/pull/115).
 Device tree: `arch/arm64/boot/dts/qcom/sm8750-oneplus-dodge.dts`. Userspace:
 this tree's `device/dodge/` and `packages/omamobile-device-dodge` (0.1.0).
 
-[dodge-kernel-tag]: https://github.com/mrlund/linux-omarchy-mobile/tree/dodge-v3-20261101
+[dodge-kernel-tag]: https://github.com/mrlund/linux-omamobile/tree/dodge-v4-20261220
 
 Descriptor: `BOOT_METHOD=qcom-abl`, `OMAMOBILE_SLOT=b`,
 `UFS_RW="boot_b userdata"`. Omarchy runs on slot B; stock stays on slot A.
@@ -48,31 +48,32 @@ and [BRINGUP-M1.md](BRINGUP-M1.md) §4 / §6.
 
 | Block | Status | Notes |
 | --- | --- | --- |
-| Boot | testing | Omarchy on `boot_b` (2026-10-28); stock `boot_a` kept; GPT bit 54 marked by hand (kernel in the contributor's fork; [kernel #115](https://github.com/derekross/linux-omamobile/pull/115) closed) |
+| Boot | testing | Omarchy on `boot_b` (2026-10-28); stock `boot_a` kept; GPT bit 54 marked by hand (kernel in the contributor's fork; [kernel #115](https://github.com/omamobile/linux-omamobile/pull/115) closed) |
 | Storage | testing | UFS; guard allowlists `boot_b` and `userdata` (shared `initramfs/init`) |
 | Display | testing | Samsung panel through msm/dpu; brightness and DPMS; warm-boot drop fixed (QTB read) |
 | GPU | testing | Adreno 830 (gpu2); glmark2 / Freedreno on the phone; Vulkan untested |
 | Touch | testing | Synaptics over SPI |
 | Buttons | testing | Power and volume |
-| USB net | testing (kernel in review, #115) | CDC NCM gadget + ACM console; SSH. Gap: gadget stuck after cable replug until reboot |
+| USB net | testing | CDC NCM gadget + ACM console; SSH. Gap: gadget stuck after cable replug until reboot |
 | Wi-Fi | testing | WCN7860 (peach) / ath12k; autoconnect and 5 GHz |
-| Bluetooth | testing (kernel in review, #115) | WCN7860; pairing verified; A2DP untested (no headset yet) |
-| Battery | testing (kernel in review, #115) | gauge reads; charging path not fully claimed |
+| Bluetooth | testing | WCN7860; pairing verified; A2DP untested (no headset yet) |
+| Battery | testing | gauge + Oplus charger state via `qcom_battmgr` |
 | Speakers/mics | testing | AW882xx + UCM2 + PipeWire; speaker, earpiece and built-in mics; headset plug untested |
 | Sensors | testing | SSC via hexagonrpc / libssc; accel, proximity, compass; autorotate |
-| Modem | testing | MPSS + IPA + MM + NM; LTE registration and data; EFS restore every boot; opt-in flag; calls/SMS untested |
-| Suspend | WIP | screen-off idle works; s2idle not yet the default |
+| Modem | testing | MPSS + IPA + MM + NM + `imsd` + `omatel-agent`; VoLTE calls (AMR-WB, auto earpiece switch), SMS and LTE/5G data on TDC; EFS restore every boot; opt-in flags; speakerphone/mute need `callaudiod`; the Phone app does not place emergency calls |
+| Suspend | testing | screen-off idle and s2idle with Wi-Fi / WoWLAN work in `dodge-v4-20261220`; s2idle not yet the default |
 | Fingerprint | no | |
 | Cameras | no | |
 | NFC | no | |
-| Charging / Haptics / Torch / GNSS | no | |
+| Charging | testing | Oplus 9 V PD / SuperVOOC + charge limit restore (`qcom_battmgr`); fast charging on by default via `qcom-battmgr-oplus.conf` ([#1242](https://github.com/omamobile/omamobile/pull/1242)) |
+| Haptics / Torch / GNSS | no | |
 | AoC | - | Tensor-only block |
 
 ## 2026-10-28: matrix evidence
 
 Phone-verified summary for [docs/DEVICES.md](../../docs/DEVICES.md). Companion
 kernel in review as
-[linux-omamobile #115](https://github.com/derekross/linux-omamobile/pull/115).
+[linux-omamobile #115](https://github.com/omamobile/linux-omamobile/pull/115).
 Full narrative for the slot-B move is in [BRINGUP-M1.md](BRINGUP-M1.md) §5.
 
 | Block | What was run on the phone | Status word |
@@ -89,6 +90,34 @@ Full narrative for the slot-B move is in [BRINGUP-M1.md](BRINGUP-M1.md) §5.
 | Sensors | Accelerometer, proximity, compass through SSC; autorotate on by default after install | testing |
 | Modem | With `/etc/omamobile/modem-probe.enable` and IPA (gpu2): LTE registration and data; EFS restore every boot; calls and SMS untested. Flag is opt-in in the package | testing |
 | Suspend | Screen-off idle with GDSC off; `systemctl suspend` / s2idle not the default | WIP |
+
+## 2026-12-04: VoLTE calling, SMS, s2idle and charging
+
+Phone-verified updates for [`dodge-v4-20261220`][dodge-kernel-tag]
+(`367831f0d548`, rebased onto `omamobile` `9920f0774707`):
+
+- **VoLTE calling, SMS and mobile data:** Tested on TDC's network on
+  2026-12-04 with `imsd` + `omatel-agent` 0.2.4-5 and kernel IPsec
+  (`XFRM_USER`, `INET_ESP`, `INET6_ESP`): outgoing, incoming answered and
+  incoming rejected VoLTE calls with AMR-WB, automatic earpiece switching
+  before media starts (`HiFi (Earpiece, Mic)`, restored on hang-up),
+  microphone released after each call, SMS, LTE/5G mobile data, and
+  unattended IMS boot and registration on slot B (52 s, 0 failed units).
+  Userspace `imsd` and `omatel-agent` changes are tracked separately
+  from this kernel-tag update ([#1529](https://github.com/omamobile/omamobile/pull/1529)).
+- **s2idle:** 3/3 60 s `rtcwake` s2idle cycles with Wi-Fi / WoWLAN and
+  interconnect `sync_state` active (PCIe GDSC retention, Root Port D3,
+  MC0 sleep-set floor, `qcrypto`). Not yet the default.
+- **Charging:** Oplus charger state, optional 9 V PD / SuperVOOC and
+  charge-limit restore in `qcom_battmgr`; fast charging enabled by
+  default via `qcom-battmgr-oplus.conf` ([#1242](https://github.com/omamobile/omamobile/pull/1242)).
+- **Tag verification:** `dodge-v4-20261220` (`367831f0d548`) was
+  RAM-booted cleanly on 2026-12-04 (IMS registered at 53.6 s, Wi-Fi,
+  LTE+NR, 0 failed units); live VoLTE calls, SMS, mobile data and s2idle
+  ran on the same 17-commit stack on `dodge/ipsec1` (`8d0c6123bd01`).
+- **Still open:** speakerphone and mute during calls (need `callaudiod`),
+  CSFB fallback (untested), emergency calls (the Phone app does not place them), USB-C DisplayPort Alt Mode, and
+  upstream Freedreno / Mesa support for Adreno 830 (Vulkan untested).
 
 ## Provenance
 

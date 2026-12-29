@@ -38,10 +38,33 @@ by its own script) is not declared, so Settings leaves it alone. On husky the
 row stays hidden today: omamobile-device-husky blacklists `max77759_charger`
 (`omamobile-max77759.conf`), so there is no `max77759-charger` power supply
 until that blacklist is lifted on a kernel with
-derekross/linux-omamobile#266. omamobile-device-cheetah declares
+omamobile/linux-omamobile#266. omamobile-device-cheetah declares
 `max77759-charger` too (0.1.63): the Pixel 7 Pro loads the charger at boot,
 so its row appears on the first kernel release with #266.
-Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management and
+
+A third page, Accessibility, sets the text size (12, 14, 16 or 18 px) and turns animations on or off, each through
+Omarchy's own command: `omarchy-display-text-size` (the shell's font base-size, GTK's text-scaling-factor and the
+terminals' font size) and `omarchy-hyprland-toggle no-animations` (also blur and shadows; Hyprland reloads). The page
+runs `backends/accessibility.sh`, which reads the size back from `~/.config/omarchy/shell.toml` and the animations from
+the running Hyprland, and puts the flag back when Hyprland didn't take it (with no running Hyprland it keeps the flag for the next start and says so). A control whose command is missing isn't shown.
+An Apps page lists the apps the app drawer shows (the same desktop entries, Hidden/NoDisplay/OnlyShowIn/NotShowIn
+filters and Omarchy's `launcher.hides`), and for one app shows its package, version and installed size from pacman
+(`pacman -Qo`, `-Qi`, read-only) and an Open button (`omamobile-launch`, `gtk-launch` without it). The page runs
+`backends/apps.sh`; the list loads only when the page opens, shows the last saved list
+(`~/.cache/omamobile/apps.json`) at once and replaces it with a fresh scan at nice 10 and idle I/O. Uninstalling is not
+offered: removing a package can take parts of the phone's system with it.
+The hidden rules are copied from Omarchy's `shell/services/hidden-entries.sh` and `shell/services/AppLibrary.qml`
+(under `/usr/share/omarchy`); when those change, update `apps.sh` to match.
+
+A Services page shows what runs behind Wi-Fi, Bluetooth, sound and cellular: one line that sums it up, then
+each service with its state. One that crashed, or is enabled and not running, gets a "Start again" button; for the
+modem's software, which starts once per boot, the page says to restart the phone. A service that isn't installed isn't
+listed, and one that is switched off reads "Off". The page runs `backends/services.sh`, which only ever starts a service
+that is down (after `reset-failed`, so one that crashed too often isn't refused), waits a second and reads it again. The
+polkit rule `50-omamobile-settings-services.rules` lets the active local user in `wheel` start and reset-failed four
+system units and nothing else: no stop, no restart. Sound is the user's own systemd and needs no rule.
+
+Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management (beyond the Apps list) and
 recording controls are separate future contributions with their own runtime
 contracts and tests; this catalog does not offer those routes.
 
@@ -49,6 +72,20 @@ Back (Escape, which the phone shell's edge swipe sends, and the Back button)
 leaves a search, then goes up one page. At the top level Escape shows the home
 screen through the shell's `omamobile-home` and Settings stays open; it used to
 close the app. Without that command nothing happens.
+
+The About page shows the device facts in two columns (the kernel version on a
+line of its own), a Credits row, a Disclaimer row and a one-line note. The
+Disclaimer page (`app/DisclaimerPage.qml`) states the project's status, that
+support differs per phone (docs/DEVICES.md), what installing erases, and the MIT
+licence's no-warranty line; each part restates LICENSE, README.md,
+docs/INSTALL.md or docs/DEVICES.md, so change it there first. Credits opens a
+page listing the people who work on Omamobile by GitHub login only (no names,
+no emails), read from `app/credits.json`, which `tools/gen-credits.py` writes
+from GitHub's contributor lists of omamobile/omamobile and the family's other
+repositories (`FAMILY_REPOS` in the script) and the authors of merged pull
+requests to omamobile/linux-omamobile. To refresh it, run `tools/gen-credits.py`
+(needs an authenticated `gh`) and commit the file;
+`test/credits.py` checks its format. Credits and Disclaimer are also found by search.
 
 Build with `bin/build`, test with `test/all`, and stage with `install DESTDIR`.
 Checked-in application sources live in `app/`; `src/` remains makepkg’s
@@ -62,7 +99,7 @@ the implemented detail page directly.
 
 The application reads the current theme's colors.toml and observes atomic theme
 replacements. Rounded corners follow Hyprland's read-only decoration:rounding
-option. Apart from the Display page's live refresh rate it does not change compositor settings. A session D-Bus service handles
+option. Apart from the Display page's live refresh rate and the Accessibility page's animations switch (Omarchy's own toggle, which reloads Hyprland) it does not change compositor settings. A session D-Bus service handles
 repeat launches.
 
 Copyright 2026 Marsel Nenaj, MIT; see LICENSE. Extracted from my own native

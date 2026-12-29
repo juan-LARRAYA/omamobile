@@ -301,6 +301,20 @@ done
 # as after a good load); "check" during the first stream catches it.
 for p in "${AMPS[@]}"; do
   for ((t = 0; t < CTL_WAIT * 5; t++)); do has_all "$p" && break; sleep 0.2; done
+  # The first load at boot can fail on the SPI bus (cs35l41 spi1.1 I/O Error
+  # res-(-110) during the wmfw write, seen on 3 of 6 boots on 2026-12-13).
+  # cs35l41 uses toggle_preload: after a failed load Preload reads on, so
+  # "on" again does nothing. Off then on loads again (off itself tries one
+  # load and drops it). The SPI fault itself is not fixed by this.
+  if ! has_all "$p"; then
+    log "$p: the protection firmware's controls did not appear; loading the firmware once more"
+    preload_off=$p
+    ctl cset "name=$p DSP1 Preload Switch" off >/dev/null || fail "$p DSP1 Preload Switch off failed"
+    sleep 0.5
+    ctl cset "name=$p DSP1 Preload Switch" on >/dev/null || fail "$p DSP1 Preload Switch failed"
+    preload_off=
+    for ((t = 0; t < CTL_WAIT * 5; t++)); do has_all "$p" && break; sleep 0.2; done
+  fi
   has_all "$p" || fail "$p: the protection firmware's controls did not appear (firmware not loaded)"
   need_stopped "$p" "the DSP runs before the calibration is written; not writing"
 done

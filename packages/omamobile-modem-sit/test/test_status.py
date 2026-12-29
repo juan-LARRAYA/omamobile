@@ -120,6 +120,24 @@ class StatusAndSubscriptionTests(unittest.TestCase):
         self.assertEqual(event['status']['calls'][0]['id'], call['id'])
         self.assertEqual(event['status']['calls'][0]['number'], '+12025550123')
 
+    def test_a_call_is_announced_by_its_own_indication(self):
+        # A data setup holds the main loop for seconds and hands indications
+        # to event(): the subscriber hears of the call then, not afterwards.
+        ours, theirs = socket.socketpair()
+        self.addCleanup(theirs.close)
+        self.service.subscribe(ours)
+        theirs.settimeout(1)
+        theirs.recv(65536)
+        def states(packet):
+            with patch('builtins.print'):
+                self.service.event(packet)
+            line = theirs.recv(65536).decode().splitlines()[-1]
+            return [c['state'] for c in json.loads(line)['status']['calls']]
+        with patch.object(app_service, 'ring', return_value=(1, 3, '+12025550123')):
+            self.assertEqual(states(struct.pack('<BBHHH', 2, 0, 0x0d01, 8 + 8, 0) + bytes(8)), ['ringing-in'])
+        with patch.object(app_service, 'call_status', return_value=(1, 3, 6, 16)):
+            self.assertNotIn('ringing-in', states(struct.pack('<BBHHH', 2, 0, 0x0d04, 8 + 8, 0) + bytes(8)))
+
     def test_subscriber_that_hangs_up_is_dropped(self):
         mine, theirs = socket.socketpair()
         self.service.subscribe(mine)

@@ -5,7 +5,7 @@
 # bridge does (StopWhenUnneeded), which closes /dev/ttyBCM and powers the
 # chip off.
 [Unit]
-Description=Omamobile GNSS (Pixel 7 Pro: BCM4775x, stock lhd and gpsd; Pixel 9a and 10a: the modem's Kepler through the stock HAL)
+Description=Omamobile GNSS (Pixel 7 Pro and 8 Pro: BCM4775x, stock lhd and gpsd; Pixel 9a and 10a: the modem's Kepler through the stock HAL)
 After=network-online.target
 StopWhenUnneeded=yes
 ConditionPathExists=|/usr/lib/omamobile-vendor/gnss/root

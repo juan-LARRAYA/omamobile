@@ -1,0 +1,100 @@
+# Background: opt-in latched square decode size across fold transitions.
+#
+# Patch 0036 held non-square decodeSize across zero-size transitions, keeping
+# decode memory small on single-panel devices. On foldable devices
+# (`OMAMOBILE_MONITOR_HANDOFF=1` or `OMAMOBILE_FOLD_BACKGROUND_LATCH=1`), cover
+# <-> inner switches change decodeSize (e.g. 450x985 <-> 1038x1076) and trigger
+# background WebP re-decodes where `ready` temporarily drops to false. Latching
+# a single square bound per `imageUrl` when opted in prevents `sourceSize`
+# changes across fold/unfold while leaving non-folding devices on 0036.
+#
+# Applies on top of 0036 against Omarchy 4.5.0-3.
+
+diff --git i/shell/Ui/BackgroundMedia.qml w/shell/Ui/BackgroundMedia.qml
+index 1303ad7..2e7d09c 100644
+--- i/shell/Ui/BackgroundMedia.qml
++++ w/shell/Ui/BackgroundMedia.qml
+@@ -1,4 +1,5 @@
+ import QtQuick
++import Quickshell
+ import qs.Commons
+ 
+ // The shell draws stills only. OWE owns video backgrounds on the desktop, and
+@@ -30,7 +31,43 @@ Item {
+     heldDecode = Qt.size(0, 0)
+     Qt.callLater(holdDecode)
+   }
+-  Component.onCompleted: holdDecode()
++  Component.onCompleted: { holdDecode(); updateLatch() }
++
++  // Foldable devices only (OMAMOBILE_FOLD_BACKGROUND_LATCH=1 or
++  // OMAMOBILE_MONITOR_HANDOFF=1): latch a single square decode bound per
++  // imageUrl so cover <-> inner size switches keep sourceSize constant
++  // without re-decoding. Non-folding phones stay on the exact non-square
++  // heldDecode path to keep decode memory halved.
++  readonly property bool foldLatch: Quickshell.env("OMAMOBILE_FOLD_BACKGROUND_LATCH") === "1" || Quickshell.env("OMAMOBILE_MONITOR_HANDOFF") === "1"
++  readonly property int wantDim: constrainDecode
++    ? Math.max(0, Math.ceil(Math.max(decodeSize.width, decodeSize.height)))
++    : (version > 0 ? Math.max(0, Math.ceil(Math.max(width, height))) : 0)
++  property url latchedUrl: ""
++  property int latchedDim: 0
++
++  function updateLatch() {
++    if (!root.foldLatch) {
++      root.latchedUrl = ""
++      root.latchedDim = 0
++      return
++    }
++    if (!root.imageUrl) {
++      root.latchedUrl = ""
++      root.latchedDim = 0
++      return
++    }
++    if (root.latchedUrl !== root.imageUrl) {
++      root.latchedUrl = root.imageUrl
++      root.latchedDim = root.wantDim
++    } else if (root.latchedDim === 0 && root.wantDim > 0) {
++      root.latchedDim = root.wantDim
++    }
++  }
++
++  onImageUrlChanged: updateLatch()
++  onWantDimChanged: updateLatch()
++  onConstrainDecodeChanged: updateLatch()
++  onFoldLatchChanged: updateLatch()
+   readonly property var current: imageLoader.item
+   readonly property bool ready: current ? current.ready : false
+   // The file behind path could not be loaded, as when it was deleted.
+@@ -51,17 +88,28 @@ Item {
+     id: imageComponent
+ 
+     Image {
+-      readonly property bool ready: status === Image.Ready
++      property bool hasLoaded: false
++      readonly property bool ready: status === Image.Ready || (root.foldLatch && hasLoaded && status === Image.Loading)
+       readonly property bool failed: status === Image.Error
+-      source: !root.constrainDecode || root.heldDecode.width > 0 ? root.imageUrl : ""
++      source: !root.constrainDecode || (root.foldLatch ? root.latchedDim > 0 : root.heldDecode.width > 0) ? root.imageUrl : ""
+       fillMode: Image.PreserveAspectCrop
+       asynchronous: true
+       // A new decode size (a screen that turns) decodes again; keep showing
+       // the last frame until it is ready instead of an empty layer.
+       retainWhileLoading: true
+       cache: root.cached
+-      sourceSize.width: root.constrainDecode ? root.heldDecode.width : (root.version > 0 ? width : 0)
+-      sourceSize.height: root.constrainDecode ? root.heldDecode.height : (root.version > 0 ? height : 0)
++      sourceSize.width: root.foldLatch
++        ? (root.constrainDecode || root.version > 0 ? root.latchedDim : 0)
++        : (root.constrainDecode ? root.heldDecode.width : (root.version > 0 ? width : 0))
++      sourceSize.height: root.foldLatch
++        ? (root.constrainDecode || root.version > 0 ? root.latchedDim : 0)
++        : (root.constrainDecode ? root.heldDecode.height : (root.version > 0 ? height : 0))
++      onStatusChanged: {
++        if (status === Image.Ready)
++          hasLoaded = true
++        else if (status === Image.Error || status === Image.Null)
++          hasLoaded = false
++      }
+     }
+   }
+ }

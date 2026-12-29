@@ -63,7 +63,7 @@ Usage: extract-fingerprint-vendor [-d DEVICE] [-o OUTDIR] [-w WORKDIR] [-f] SOUR
 
   SOURCE   Google factory zip (DEVICE-*-factory-*.zip) or the
            image-DEVICE-*.zip inside it
-  -d NAME  cheetah (default), panther, husky, tegu or stallion
+  -d NAME  cheetah (default), panther, lynx, husky, tegu or stallion
   -o DIR   output directory (default: ./out/fingerprint-vendor)
   -w DIR   scratch directory for vendor.img and system.img, about 2.5 GB
            (default: a temp dir in \$TMPDIR)
@@ -95,7 +95,7 @@ shift $((OPTIND - 1))
 case $DEVICE in
   # The Pixel 7's vendor image ships the 7 Pro's files under the same names
   # (device/panther/FINGERPRINT-PLAN.md).
-  cheetah|panther) ;;
+  cheetah|panther|lynx) ;;
   tegu|stallion|husky)
     # The Pixel 9a: the same Goodix HAL family against g7a.app, and the Rust
     # KeyMint (device/tegu/FINGERPRINT-PLAN.md). fp_utils.so and
@@ -114,7 +114,7 @@ case $DEVICE in
     [[ $DEVICE == stallion ]] && VENDOR_FILES=(firmware/g7b.app build.prop)
     [[ $DEVICE == husky ]] && VENDOR_FILES=(firmware/g7.app build.prop)
     ;;
-  *) die "unknown device '$DEVICE' (cheetah, panther, husky, tegu, stallion)" ;;
+  *) die "unknown device '$DEVICE' (cheetah, panther, lynx, husky, tegu, stallion)" ;;
 esac
 # Copy replaces $OUT/root and writes $OUT/MANIFEST, so OUT=/ would remove /root
 source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/lib/out-dir.sh" || die "can't load lib/out-dir.sh"

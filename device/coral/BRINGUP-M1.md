@@ -184,7 +184,7 @@ is no `vendor_boot`, `init_boot`, or `vendor_kernel_boot`).
     this unit LBA 1, LBA 2 and the last LBA), the attribute bit (`bit 54`), the
     header and entry-array CRCs it rewrites, the before/after slot flags, the
     GPT rollback procedure, and the recovery path. `coral` cannot inherit
-    `flame`'s pending entry ([#58](https://github.com/derekross/omamobile/pull/58)).
+    `flame`'s pending entry ([#58](https://github.com/omamobile/omamobile/pull/58)).
     That entry also needs stock restored on slot A, or the owner's written
     acceptance of buttons-only recovery.
 

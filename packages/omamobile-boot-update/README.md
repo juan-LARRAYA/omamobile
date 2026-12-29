@@ -50,8 +50,11 @@ refused any `SLOT=` line, so a phone with an older package fails closed.
 ## Rolling back a kernel
 
 `sudo omamobile-boot-update rollback` writes back slot B as it was before
-the last write that replaced a set that had booted, and puts that release's
-modules back in `/usr/lib/modules`. Restart to boot it.
+the last write that replaced a set that had booted. Before that it puts that
+release's modules back in `/usr/lib/modules`. If they don't fit it writes
+nothing, unless slot B is already half written: then it writes the images and
+ends with an error, and has to be run again with more space. Restart to boot
+it.
 
 The newer `linux-omamobile` stays installed, and the next update that
 changes a kernel or boot file writes it to slot B again. To hold it, add it
@@ -63,9 +66,19 @@ on):
 sudo sed -i '/^\[options\]/a IgnorePkg = linux-omamobile' /etc/pacman.conf
 ```
 
-Delete that line again to take kernel updates. Installing the older package
-from the cache (`sudo pacman -U /var/cache/pacman/pkg/linux-omamobile-<version>-aarch64.pkg.tar.zst`)
-instead writes that kernel through the hook and leaves nothing to hold.
+Delete that line again to take kernel updates.
+
+To have pacman own the older kernel again, install its package from the cache.
+Its modules are already in place and belong to no package, so pacman needs
+`--overwrite` for them (the tool prints the command with the release filled
+in):
+
+```sh
+sudo pacman -U --overwrite '/usr/lib/modules/<release>/*' /var/cache/pacman/pkg/linux-omamobile-<version>-aarch64.pkg.tar.zst
+```
+
+Keep the `IgnorePkg` line then too, or the next update installs the newer
+kernel again.
 
 If the phone doesn't boot the new images at all, it can't run this tool,
 and the saved set in `/var/lib/omamobile/boot/previous/` is on `userdata`,

@@ -86,7 +86,7 @@
 #                  (with --restore-td, also a TD already on the phone)
 #   --dry-run      stage locally and print every extraction and push; touch
 #                  nothing on the phone
-#   -d DEV         cheetah (default) or raven. Raven (device/raven): the
+#   -d DEV         cheetah (default), raven, lynx or panther. Raven (device/raven): the
 #                  firmware (Wi-Fi, Bluetooth, the AoC, the speaker amplifiers),
 #                  the AoC sensor registry and the gnss and modem chroots from
 #                  the factory image; the modem's per-phone files, its board id
@@ -95,6 +95,14 @@
 #                  enables, but speaker protection. No fingerprint or camera
 #                  yet. Its run is always a first install's: --first-install
 #                  is accepted and --restore refused
+#                  Lynx (the Pixel 7a): the modem only, so far. It extracts the
+#                  modem chroot from the factory image, stages this phone's
+#                  six NV checksums (from --nv-backup, required) and the
+#                  hardware name, and writes its board id from the phone's own
+#                  bootconfig. omamobile-modem and omamobile-modem-sit are
+#                  installed separately. Same refusals as raven's
+#                  Panther (the Pixel 7): the same as lynx, with its own
+#                  hardware name (device/panther/MODEM-PLAN.md)
 #   --getprop FILE raven: stock Android's getprop capture (default
 #                  ~/android/reference/raven-stock/getprop.txt)
 #   --nv-backup DIR  the read-only NV backup with SHA256SUMS. Cheetah: with
@@ -150,11 +158,11 @@ done
 [[ -z $factory || -f $factory ]] || die "no $factory"
 ((restore_td == 0 || fingerprint)) || die "--restore-td goes with --fingerprint"
 [[ -n $factory ]] && factory=$(readlink -f "$factory")
-[[ $device == cheetah || $device == raven ]] || die "unknown device $device (cheetah or raven)"
+[[ $device == cheetah || $device == raven || $device == lynx || $device == panther ]] || die "unknown device $device (cheetah, raven, lynx or panther)"
 [[ $device == cheetah ]] || ((skip_extract == 0)) || die "-d $device needs the factory image"
 # Raven's run does none of cheetah's backup and fingerprint steps: refuse
 # their options rather than ignore them and report "Done"
-if [[ $device == raven ]]; then
+if [[ $device == raven || $device == lynx || $device == panther ]]; then
   unsupported=()
   ((fingerprint)) && unsupported+=(--fingerprint)
   ((restore_td)) && unsupported+=(--restore-td)
@@ -164,7 +172,7 @@ if [[ $device == raven ]]; then
   ((waves)) && unsupported+=(--with-waves)
   ((force)) && unsupported+=(--force)
   ((backup_given)) && unsupported+=(--restore)
-  ((${#unsupported[@]} == 0)) || die "-d raven doesn't support ${unsupported[*]} (cheetah only)"
+  ((${#unsupported[@]} == 0)) || die "-d $device doesn't support ${unsupported[*]} (cheetah only)"
 fi
 
 phone() { "$PHONE_SSH" "$@"; }
@@ -435,6 +443,53 @@ if [[ $device == raven ]]; then
   fi
   say "Done (raven)"
   for d in "${DID[@]}"; do note "$d"; done
+  exit 0
+fi
+
+# --- Lynx (Pixel 7a) and panther (Pixel 7): the modem chroot, its per-phone --
+# files and the board id. The Pixel 7's stock modem description is the 7 Pro's
+# (device/panther/MODEM-PLAN.md); only the hardware name differs.
+if [[ $device == lynx || $device == panther ]]; then
+  [[ -n $nv_backup && -f $nv_backup/SHA256SUMS ]] || die "no NV backup with SHA256SUMS in '${nv_backup}': take one with tools/nv-backup and give it with --nv-backup DIR"
+  check_nv_sums "$nv_backup/SHA256SUMS"
+  if ((dry == 0)); then
+    # the board id is checked before anything is pushed, as a cheetah first install does
+    rc=0
+    board_id check || rc=$?
+    ((rc != 3)) || die "no androidboot.cdt_hwid in the phone's $bootconfig, or an empty one: the modem needs this phone's board id (nothing was written)"
+    ((rc != 5)) || die "androidboot.cdt_hwid in the phone's $bootconfig isn't 0x and hex digits (not shown): the modem needs this phone's board id (nothing was written)"
+    ((rc == 0)) || die "couldn't read the phone's $bootconfig"
+    note "board id: androidboot.cdt_hwid is in the phone's $bootconfig (not shown)"
+    phone "! systemctl is-active -q omamobile-modem" || die "omamobile-modem is running: reboot first, the modem's tree must not change under it"
+  fi
+  say "Extracting from $(basename "$factory") (on this laptop)"
+  if ((dry)); then
+    note "would run: tools/extract-vendor-chroot -d $device -p modem -o $W/chroot-modem -w $W $factory"
+  else
+    tools/extract-vendor-chroot -d "$device" -p modem -o "$W/chroot-modem" -w "$W" "$factory" > "$W/extract.log" 2>&1 ||
+      { tail -20 "$W/extract.log"; die "extraction failed (modem chroot)"; }
+  fi
+  # The modem's per-phone files, staged (never printed). The board id is
+  # written on the phone afterwards, from its own bootconfig.
+  mkdir -p "$W/modem-stage/var/lib/omamobile-vendor/modem" "$W/modem-stage/etc/omamobile"
+  props=$W/modem-stage/var/lib/omamobile-vendor/modem/props.conf
+  printf 'ro.hardware=%s\nro.boot.hardware.platform=gs201\n' "$device" > "$props"
+  chmod 600 "$props"
+  stage_nv_sums "$W/modem-stage/etc/omamobile/modem-nv.sha256"
+  note "modem: NV checksums from $(basename "$nv_backup"), hardware name $device"
+  say "Pushing Google's files"
+  if ((dry)); then
+    note "would replace /usr/lib/omamobile-vendor/modem/{root,MANIFEST,SOURCE,...}"
+    note "would write /var/lib/omamobile-vendor/modem/props.conf and /etc/omamobile/modem-nv.sha256, then the board id from the phone's bootconfig"
+  else
+    push_tree "$W/chroot-modem" /usr/lib/omamobile-vendor/modem replace
+    push_tree "$W/modem-stage" / merge
+    board_id write || die "couldn't write the board id into props.conf (the file may be incomplete: rerun)"
+    note "board id written to the phone's props.conf (not shown)"
+  fi
+  say "Done ($device)"
+  for d in "${DID[@]}"; do note "$d"; done
+  note "next (bring-up only; the stages are in device/$device/NOTES.md or MODEM-PLAN.md): omamobile-modem and omamobile-modem-sit on the phone, and the modem's device-tree overlays"
   exit 0
 fi
 

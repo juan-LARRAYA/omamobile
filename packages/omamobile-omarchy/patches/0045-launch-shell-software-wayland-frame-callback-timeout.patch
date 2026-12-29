@@ -1,0 +1,32 @@
+# Shell launch: raise QT_WAYLAND_FRAME_CALLBACK_TIMEOUT to 5000 ms for the
+# software renderer (QT_QUICK_BACKEND=software). When an llvmpipe frame takes
+# >100 ms or the output is DPMS=Off, Qt Wayland's 100 ms default watchdog
+# synthesizes expose/repaint wakes (~29.1% -> ~1.1-2.6% CPU on Pixel 11 Pro XL
+# during DPMS=On and ~0.8% during DPMS=Off at 5000 ms) while leaving GPU-backed
+# devices and active frame callbacks intact.
+--- i/bin/omarchy-launch-shell
++++ w/bin/omarchy-launch-shell
+@@ -18,8 +18,22 @@
+   local startup_background
+   local -a device_env=()
+   startup_background=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null)
++  local -a extra_env=()
++  local kv effective_backend=${QT_QUICK_BACKEND:-}
++  local has_frame_timeout=${QT_WAYLAND_FRAME_CALLBACK_TIMEOUT+yes}
+   mapfile -d '' -t device_env < <(shell_env)
+-  env "${device_env[@]}" \
++  for kv in "${device_env[@]}"; do
++    [[ $kv == QT_QUICK_BACKEND=* ]] && effective_backend=${kv#QT_QUICK_BACKEND=}
++    [[ $kv == QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=* ]] && has_frame_timeout=yes
++  done
++  # Under QT_QUICK_BACKEND=software, Qt Wayland's 100 ms default frame-callback
++  # watchdog wakes llvmpipe when a slow frame exceeds 100 ms or an output is
++  # DPMS-off; 5000 ms keeps idle shell CPU quiet (~29.1% -> ~1.1-2.6% DPMS=On,
++  # ~0.8% DPMS=Off on Pixel 11 Pro XL) without affecting active frame callbacks.
++  if [[ $effective_backend == software && -z $has_frame_timeout ]]; then
++    extra_env+=(QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=5000)
++  fi
++  env "${device_env[@]}" "${extra_env[@]}" \
+     OMARCHY_STARTUP_BACKGROUND="$startup_background" QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 \
+     systemd-cat -t omarchy-shell -- quickshell -n -p "$OMARCHY_PATH/shell" &
+   shell_pid=$!

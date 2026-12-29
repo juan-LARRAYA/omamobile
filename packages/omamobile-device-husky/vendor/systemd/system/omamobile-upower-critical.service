@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# Puts upower's power-off-at-3 % drop-in in place before upower starts, only
+# on a kernel with linux-omamobile#262, and removes it on any other
+# (omamobile-upower-critical). Pulled in by upower.service through a vendor
+# wants link, so it runs before every start of upower, at boot or by D-Bus,
+# and again on a restart.
+[Unit]
+Description=Power off at a critical battery, on a kernel that stays off
+After=local-fs.target sys-kernel-debug.mount
+Before=upower.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/omamobile-upower-critical
+TimeoutStartSec=30

@@ -7,10 +7,10 @@ import qs.Commons as Commons
 import "call" as Call
 
 // Offscreen review shots of the call card (test/call-render), at the
-// phone's 480x1040 logical px and on its side at 1040x480: each state in
-// $CALL_JOB over a stand-in for what lies beneath (the lock, or an app),
-// saved as a PNG, with the geometry of the controls and the named parts
-// printed for the checks. Then it quits.
+// phone's 480x1040 logical px, on a short 360x800 screen and on its side at
+// 1040x480: each state in $CALL_JOB over a stand-in for what lies beneath
+// (the lock, or an app), saved as a PNG, with the geometry of the controls
+// and the named parts printed for the checks. Then it quits.
 ShellRoot {
   id: shell
 

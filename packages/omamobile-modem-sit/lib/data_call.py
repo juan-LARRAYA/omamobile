@@ -426,9 +426,12 @@ def provision_default_profile(client, apn, ip_type='ipv4v6'):
 # 150 ms and was followed within a second by three IND_REG_FAILED (LTE cause
 # 10, implicitly detached) and two IND_NTW_STATE_CHANGED; with this wait the
 # same indications came and went before the setup, and it succeeded. The wait ends after SETTLE_QUIET seconds without an
-# indication, or at SETTLE_LIMIT.
+# indication, or at SETTLE_LIMIT. Reports (physical channel, signal strength)
+# don't count: with the screen on the signal comes every second or so, and
+# every wait ran to the limit.
 SETTLE_QUIET = 3
 SETTLE_LIMIT = 20
+REPORTS = (0x0742, 0x0906)
 
 
 def keep_packet(packet):
@@ -470,7 +473,8 @@ def settle(client, label, on_event=None):
         if packet is None:
             continue
         seen += 1
-        last = time.monotonic()
+        if struct.unpack_from('<H', packet, 2)[0] not in REPORTS:
+            last = time.monotonic()
         keep_packet(packet)
         print(f'{label}: {describe(packet)}', flush=True)
         if on_event:

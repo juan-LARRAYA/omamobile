@@ -38,7 +38,7 @@ code on its screen; R2 to R6 use `screen-text` over SSH.
 ## The source
 
 The daemon, `omamobile-install-link` and the gadget script are the
-installer's (derekross/omamobile-installer, `linkd/`, MIT), at the commit in
+installer's (omamobile/omamobile-installer, `linkd/`, MIT), at the commit in
 `source.conf`, pinned by the SHA-256 of GitHub's archive of it. The protocol
 crate has no tag yet (plan §11.1, L2 item 1), so the pin is a commit of the
 branch `linkd-ffs` (PR #15); it moves to the tag when there is one.

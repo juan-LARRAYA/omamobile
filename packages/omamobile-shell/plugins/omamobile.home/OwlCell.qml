@@ -14,7 +14,7 @@ import "Readable.js" as Readable
 // files is approved; anything else is a card that says why, in this cell
 // only. Its first seconds are covered by the same crash guard as QML
 // widgets: if the shell dies while it starts, it stays off at the next start
-// until its file changes.
+// until its file changes, or, for a built-in, until it is tapped.
 Item {
   id: owlCell
 
@@ -200,6 +200,8 @@ Item {
 
   readonly property bool showsCard: !owlCell.running || owl.error !== ""
   readonly property string cardState: owl.error !== "" ? "error" : owlCell.card.state
+  readonly property bool builtin: HomeModel.isOwlType(owlCell.widgetId)
+  readonly property bool retries: owlCell.builtin && owlCell.card.crashed === true
   readonly property string cardMessage: owl.error !== "" ? owl.error : owlCell.card.message
 
   Column {
@@ -246,9 +248,9 @@ Item {
     Text {
       id: hint
       width: parent.width
-      visible: owlCell.cardState === "approve" || owlCell.cardState === "error"
+      visible: owlCell.cardState === "approve" || owlCell.retries || (owlCell.cardState === "error" && !owlCell.builtin)
       textFormat: Text.PlainText
-      text: owlCell.cardState === "approve" ? "Tap to review" : "Tap to fix with AI"
+      text: owlCell.cardState === "approve" ? "Tap to review" : owlCell.retries ? "Tap to try again" : "Tap to fix with AI"
       color: Commons.Color.accent
       font.family: Style.font.family
       font.pixelSize: Readable.px(Style.font.caption)
@@ -263,7 +265,8 @@ Item {
     onClicked: {
       if (!owlCell.home) return
       if (owlCell.cardState === "approve") owlCell.home.openOwlApproval(owlCell.widgetId)
-      else if (owlCell.cardState === "error") owlCell.home.openCreate("edit", owlCell.widgetId)
+      else if (owlCell.retries) owlCell.home.guardRetry(owlCell.widgetId)
+      else if (owlCell.cardState === "error" && !owlCell.builtin) owlCell.home.openCreate("edit", owlCell.widgetId)
     }
   }
 }

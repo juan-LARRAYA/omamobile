@@ -1,8 +1,100 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Review lessons: Claims and evidence (part 3 of 4)
+# Review lessons: Claims and evidence (part 3 of 5)
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-693. A restored record of a protected write is checked against what the
+  named tool could have done.** #436's notes say device-lynx 0.2.0's
+  `omamobile-bootctl` changed byte `0x35` on a 3.11 unit; 0.2.0 refuses 3.11,
+  and the bytes quoted are the test fixture's. *Check:* `git show <that
+  version>:<tool>` for the guard, and compare the quoted bytes with the unit's
+  other readings and with the test fixtures. Extends L-267, L-285 and L-488.
+  *From:* #436, round 49, 2026-11-10.
+- **L-692. An agent or cloud-client integration is reviewed from the process
+  it starts, and a run against an inert stand-in doesn't verify it against the
+  client.** For #614 the answers came from the bridge's imports (no network
+  module), the exact argv and where the binary is found, and the flags that
+  set sandbox and approval; its 55 test cases used a stand-in that accepts any
+  argv. *Check:* `grep -n 'Popen\|subprocess.run\|execDetached'`, write down
+  argv, cwd and env, confirm nothing lands in `depends`, `ROOTFS_PACKAGES` or
+  an installer, and ask for one recorded run with the real binary and its
+  version. Extends L-454 and L-651. *From:* #614, round 49, 2026-11-10.
+- **L-691. A discharge record for a low-battery fix gives the cell voltage at
+  0 % and the consumer's reaction, not only the percentage curve.** Kernel
+  #234's default-model gauge read 10 % five minutes before 0 %, yet reached
+  0 % at 3.2 V with the phone running, so a percentage-keyed shutdown still
+  comes in time; but the run was plugged in a minute later and nothing shows
+  UPower acting. *Check:* ask for `voltage_now` and the load at the last
+  non-zero sample and at 0 %, and the consumer's log line there (journal,
+  `upower -d`). Extends L-629 and L-414. *From:* kernel #234, round 49,
+  2026-11-10.
+- **L-344. A console quoted as "just before" a failure is checked against
+  that console's own timestamps.** The 9a's owner cited ACPM channel timeouts as
+  preceding the 9a's UFS resume failure in #152; that console has no ACPM
+  timeout at all, and the 25 s before its failing suspend hold only PAM and
+  audit lines. The timeouts were from a different boot of the same day.
+  *Check:* grep the file you are citing for the line, and compare the
+  bracketed uptimes, before writing "before" or "then" in a PR. *From:*
+  kernel #152, written and corrected the same night.
+- **L-345. "The Nth of a series failed" is counted from the console, not
+  from the session you remember.** The 9a's UFS failure was called a late
+  sleep in a long boot; the console shows nine suspend entries and the
+  third one failing, which retired the sleep-count theory the record had
+  just acquired. *Check:* count the `PM: suspend entry` lines before the
+  failure. *From:* #166, 2026-10-31.
+- **L-346. A flaky check is read for what it asserts before it is blamed on
+  the machine.** `test/owl-idle`'s paused-tick check failed on four PRs that
+  don't touch the home plugin, and under parallel load locally, which looked
+  like a slow runner. `tickDelay()` returns the time to the next boundary,
+  so the assertion is false for one second in every ten by construction,
+  and the CI message's own figure (554 ms) placed the clock 9451 ms into a
+  10000 ms period. *Check:* work the printed value back through the function
+  before calling a check timing-sensitive; 30 local runs that pass prove
+  nothing against a 10 % window. *From:* #207.
+- **L-347. "A shared static means the instances collide" is checked against
+  how its index is assigned.** `eint_wake_mask_values[]` in
+  `pinctrl-exynos.c` is file-scope and written by three wake-capable
+  controllers on the 9a, which reads like a collision; `eint_num` is also
+  file-scope and never reset, so the numbering is continuous and the shared
+  array is the point. *Check:* find where the index comes from before
+  reporting the sharing. *From:* the 9a's sleep hang, 2026-10-30, a
+  candidate dropped before it reached a PR.
+- **L-343. A `-dirty` release that stays the same across a fix doesn't
+  identify the tested build.** The 9a's NFC runs without the fix (10-28) and
+  with it (10-29) report the same `…-dirty` release, and #137 quoted that
+  release as evidence for the fix. *Check:* when two results that should
+  differ report the same release, ask for the tested file's blob id (`git
+  hash-object` in the dirty tree) and compare it with the head's. Extends L-65
+  and L-202. *From:* kernel #131 with #137, round 29.
+- **L-342. An "each call wakes X" claim is checked against the call rate in
+  the PR's own numbers and against the handler.** #148 said every CP status
+  request wakes the 9a's PCIe link, yet at 12 requests a minute on a held fd
+  the link came up 5-6 times, and our CPIF's `IOCTL_GET_CP_STATUS` only reads
+  `mc->phone_state`. The per-poll wake most likely came from the open and
+  close the PR also removed, so the interval change (which alters cheetah's
+  crash timing) may be unnecessary. *Check:* divide the reported side effects
+  by the calls after the change, read the ioctl, open and release handlers in
+  the tree the phone runs, and ask for a one-variable A/B before a shared
+  default moves. Extends L-29 and C-12. *From:* #148, round 29.
+- **L-341. A "Tested" paragraph in an intermediate commit of a stack is
+  checked against what exists at that commit.** Kernel #134's LDO25M commit
+  reports the touch controller as the rail's only user, but `pmic-1` is still
+  disabled and there is no touch node until two commits later; a bisect reader
+  would take it as a test of that commit. *Check:* for each stacked DT commit,
+  confirm the nodes its test names are present and enabled there (`git show
+  <c>:<file> | grep`), and ask for "tested with X on top" where they aren't.
+  Extends L-123 and L-251. *From:* kernel #134, round 29.
+- **L-317. A host capability whose stated user is a sibling PR is checked
+  against that sibling's diff.** Kernel #125 says LHBM needs DCS reads; #126,
+  the LHBM PR, issues none. *Check:* grep the sibling's head for the new API's
+  callers (`mipi_dsi_dcs_read`, `_generic_read`, `rx_len`) before accepting
+  the motivation. Extends L-201 and L-219. *From:* kernel #125 with #126,
+  round 28.
+- **L-316. An `FF=` line in a haptics report is decoded before it's
+  accepted.** With memless force feedback, FF_RUMBLE alone shows as `107030000
+  0` on arm64, because the memless layer adds the periodic, waveform and gain
+  bits; any other value means the driver changed its capabilities. *From:*
+  kernel #96, round 28.
 - **L-315. A boot report is read against the DTB's bootargs for blacklists and
   masks of the drivers under test.** #96's test overlay blacklisted `gs_decon`
   and `panthor` and masked the display and GPU units, so those rows couldn't
@@ -343,106 +435,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   message goes.** `power-ab --detach` discards stderr, so #226's new stop
   explained itself to nobody. *Check:* ask for the reason in the output file.
   *From:* #226, 2026-11-01.
-- **L-367. A userspace limit driven by a freezable poll stops during
-  s2idle.** #230's charge limit follows max77779-battery change events from a
-  30 s poll on `system_freezable_wq`. *Check:* the workqueue of the driver's
-  `power_supply_changed()` callers. *From:* #230, 2026-11-01.
-- **L-368. A config-fragment PR that grows by commits keeps its first
-  title.** *Check:* compare the title and body with every commit (#227).
-  Extends L-340 and L-356. *From:* #227, 2026-11-01.
-- **L-369. Moving a mailbox or firmware-protocol option from module to
-  built-in in the shared fragment is a cheetah change when cheetah's DT
-  enables that driver's node** (#227: `acpm_ipc`). *Check:* `git grep` the
-  compatible in `gs201*.dts*`. Extends L-8 and L-206. *From:* #227,
-  2026-11-01.
-- **L-370. A shared-fragment PR and a device `kernel.config` PR that set the
-  same options are reconciled together** (#227 with #240). Extends L-337.
-  *From:* #227, #240, 2026-11-01.
-- **L-371. A clock floor taken from a file's mtime is checked against every
-  step that writes that file.** #97 took it from the keyring's mtime.
-  *Check:* grep `tools/` for `SOURCE_DATE_EPOCH` and `touch -d`. *From:* #97,
-  2026-11-01.
-- **L-372. A contributor's merge of main puts a "Merge remote-tracking
-  branch" body into a COMMIT_MESSAGES squash** (#75). *Check:* `git log
-  --merges base..head`, and write the squash body by hand. Extends L-312 and
-  L-355. *From:* #75, 2026-11-01.
-- **L-373. A notes entry that pins a tested kernel commit is range-diffed
-  against the kernel PR's current head before the matrix cites it.** #216
-  pinned `f47c5bd34`; kernel #156 was rebased after. *From:* #216,
-  2026-11-01.
-- **L-374. A per-SKU firmware map copied from Google's table is checked for
-  the regions it sends to the default.** #214 sent the JPN and EU SKUs to the
-  default; Google also tries `_<rev>_<sku>` names. *From:* #214, 2026-11-01.
-- **L-375. Device PRs from one contributor that each append to
-  `device/<codename>/kernel.config` conflict with each other** (#214 and
-  #228). *Check:* say in the merge order who rebases. Extends L-353. *From:*
-  #214, #228, 2026-11-01.
-- **L-376. A "cap kept below a threshold" change is checked in every
-  orientation of the reference phone.** #124's `tile.width > 128` caught the
-  7 Pro's landscape cells and shrank icons from 51 to 49 px. Prefer
-  `max(old, new)` when a change should only grow. Extends L-300 and L-8.
-  *From:* #124, 2026-11-01.
-- **L-377. A crash guard relaxed for "the system went down" is checked
-  against causes that take the system down.** Under #217 a widget that causes
-  a watchdog reset would load at every boot. *Check:* ask for one retry
-  rather than a free pass. *From:* #217, 2026-11-01.
-- **L-378. When a safety paragraph cites a mask, marker or guard, check it
-  exists on the phone that ran the steps.** #202 cited #114's mask, which had
-  been dropped from the contributor's boot set. Extends L-284 and L-188.
-  *From:* #202 with #114, 2026-11-01.
-- **L-379. A "Tested" paragraph carried into a reopened PR is checked against
-  the head that ran.** Kernel #155 cited a run of #139's v1 head. Extends
-  L-45, L-86 and L-131. *From:* kernel #155, 2026-11-01.
-- **L-380. "Interrupt path works" needs a non-zero `/proc/interrupts` count
-  and the condition that raised it.** Extends L-29. *From:* kernel #155,
-  2026-11-01.
-- **L-381. A new interrupt-controller binding for a PMIC block is checked
-  against sibling bindings that already promise an interrupt "through the
-  PMIC"** (kernel #155 against `maxim,max77779-charger.yaml`). Extends L-53
-  and L-164. *From:* kernel #155, 2026-11-01.
-- **L-382. Stock's `cs-clock-delay` applies only with a GPIO chip select or
-  manual CS mode in Google's spi-s3c64xx.** *Check:* read stock's `cs-gpios`
-  first (kernel #166; the check passed). Extends L-75. *From:* kernel #166,
-  2026-11-01.
-- **L-383. `power-supplies` in a board DT is a fw_devlink supplier link:** the
-  consumer waits for the supplier's probe. *Check:* say which device now waits
-  on which. *From:* kernel #161, 2026-11-01.
-- **L-384. Two PRs that add clock ids to the same block of a dt-bindings
-  header can merge without a conflict and leave duplicate numbers** (kernel
-  #157 and #163 in `google,zuma.h`). *Check:* after merging, look for
-  duplicate values and the `nr_clk_ids` value. *From:* kernel #157, #163,
-  2026-11-01.
-- **L-385. "Tag X has the same commits" is checked by fetching the tag.**
-  Extends L-360. *From:* kernel #163, 2026-11-01.
-- **L-386. A new CPU OPP table is checked against the board's BCL `freq_qos`
-  caps, as the merged sibling's table is;** mark OPPs above the caps
-  `turbo-mode`. Extends L-208. *From:* kernel #158 against #169, 2026-11-01.
-- **L-387. A DTS comment that promises userspace protection (a blacklist) is
-  checked against that device's package.** *Check:* list the MFD's cells.
-  *From:* kernel #163, 2026-11-01.
-- **L-388. A stock pin value is the last one in include order.** Kernel #163:
-  `hsi2c11_bus` is `PULL_NONE`, then `PULL_UP` in `zuma-typec.dtsi`. Extends
-  L-330. *From:* kernel #163, 2026-11-01.
-- **L-389. Scratch conflict resolutions chain the marker check into the
-  continue:** `script && ! grep -q '^<<<<<<<' f && git add f && git
-  cherry-pick --continue`. A reviewer committed conflict markers once.
-  Extends L-254. *From:* the 2026-11-01 round.
-- **L-390. A dmesg delta across s2idle is not a sleep length:** the kernel
-  log's clock stops while the SoC is suspended, so the delta reads about
-  1.5 s whatever the real sleep was. *Check:* take sleep lengths from the RTC
-  (`/sys/class/rtc/rtc0/since_epoch` before and after), wall-clock journal
-  times or `suspend_stats/last_hw_sleep`. *From:* #244, #255, #256,
-  2026-11-01.
-- **L-391. A reader of `/sys/class/power_supply` skips `scope=Device`
-  supplies** and takes status only from the battery that gave the level.
-  HID and controller batteries are type `Battery` with `present` 1 and sort
-  before the Tensor gauges. *Check:* a test with a Device-scope battery at
-  Full and the charger offline. *From:* #267, 2026-11-01.
-- **L-392. A mode that skips "only the risky steps" is probed for what the
-  other steps write:** run the PR's test and dump the touched files.
-  *From:* #259, 2026-11-01.
-- **L-393. A shared-fragment `=m` to `=y` change is checked against every
-  package, plan and AGENTS line that loads or blacklists that module;** a
-  built-in module ignores `blacklist` and load order. *Check:* `git grep -n
-  '<module>' packages device/*/*-PLAN.md AGENTS.md`. *From:* #227,
-  2026-11-01.

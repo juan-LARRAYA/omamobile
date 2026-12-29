@@ -4,7 +4,7 @@
 # (75-omamobile-charge-limit.rules); without a saved file the helper does nothing. The helper is omamobile-settings'.
 # Not enabled. RemainAfterExit= keeps it active after one run, so the charger's change events (each one wants it
 # again) do not start it again: on husky, without it, a bouncing CHGIN started it 6968 times in one boot
-# (2026-11-25, derekross/omamobile#1068). StopWhenUnneeded= stops it when the charger device goes away (driver
+# (2026-11-25, omamobile/omamobile#1068). StopWhenUnneeded= stops it when the charger device goes away (driver
 # unbind or module reload), so the next add runs it again. A cable replug keeps the device, and the driver keeps
 # the limit across it. systemd's default start limit stays on.
 [Unit]

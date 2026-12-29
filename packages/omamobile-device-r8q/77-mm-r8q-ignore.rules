@@ -1,3 +1,5 @@
 # SPDX-License-Identifier: MIT
 # Keep ModemManager off SDX55M Sahara/EFS WWAN character devices.
 ACTION!="remove", KERNEL=="wwan*sahara*", ENV{ID_MM_PORT_IGNORE}="1"
+# Configure QMAPv5 on PCIe endpoint 4 (mhi_hwip0) as soon as the SDX55M QMI port appears.
+ACTION=="add|change", SUBSYSTEM=="wwan", KERNEL=="wwan*qmi*", SUBSYSTEMS=="pci", DRIVERS=="mhi-pci-generic", ATTRS{vendor}=="0x17cb", ATTRS{device}=="0x0306", TAG+="systemd", ENV{SYSTEMD_WANTS}+="omamobile-r8q-modem-wda.service"

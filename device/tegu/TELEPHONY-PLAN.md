@@ -282,7 +282,7 @@ for a channel nobody has opened); neither came with a fault.
 
 The 2.8 boots took the starter's bring-up branch ("drivers: the bring-up
 modules"), because the board's device tree has no `cpif` node: it comes
-from the device's `modem-cpif` overlay ([#594](https://github.com/derekross/omamobile/pull/594)).
+from the device's `modem-cpif` overlay ([#594](https://github.com/omamobile/omamobile/pull/594)).
 With that overlay on the published DTB, on
 `7.3.0-rc6-omamobile-push1-g773b4102f5ec` (`omamobile` at `abcd6aac51cf`
 plus kernel #224, kernel #236 and the 9a's GNSS nodes; defconfig, the shared

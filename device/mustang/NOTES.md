@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Pixel 10 Pro XL (mustang) bring-up notes
 
-Findings for the Pixel 10 Pro XL port (SoC laguna, Tensor G5), newest first. Tracking issue: [#18](https://github.com/derekross/omamobile/issues/18). Nothing here has booted or flashed anything of ours: stage 0 is read-only.
+Findings for the Pixel 10 Pro XL port (SoC laguna, Tensor G5), newest first. Tracking issue: [#18](https://github.com/omamobile/omamobile/issues/18). Stage 0 is read-only; later entries record boots of our own kernels.
 
 The parts below are a fact dump. A fact that a tool printed is marked [V], with its source. Every inference, hypothesis and open question is kept out of them and collected in "Interpretation and open questions" near the end, as items I1 to I21; a fact that has one points to it. Anything about the Tensor G5 that is not marked [V] is unverified.
 
@@ -9,7 +9,7 @@ The parts below are a fact dump. A fact that a tool printed is marked [V], with 
 
 - `F/`: Google's factory image for the same build ID, `mustang-cp3a.261005.005-factory-099acc44.zip` (SHA-256 `099acc44e2f87fe2735d92952081d64550ff08b4a6390bb6b001c8451695657e`, checked against Google's page), read on the laptop with `unzip`, `unpack_bootimg`, `avbtool`, `dtc` and `mkdtboimg`. Nothing was run on the phone for these.
 - `R/`: read-only `adb` and `fastboot` queries of the phone, by exact name (no `getprop` dump, no `fastboot getvar all`, no shell with write access): facts only, no serial, IMEI or MACs. The phone runs GrapheneOS's own build, so a build fact (the kernel string, say) can differ from Google's. Hardware facts (SoC, board revision, which `dtbo` entry) don't.
-- `K/`: `arch/arm64/boot/dts/exynos/google/gs201.dtsi` from the `omamobile` branch of [linux-omamobile](https://github.com/derekross/linux-omamobile), as the reference for the comparison in part 4.
+- `K/`: `arch/arm64/boot/dts/exynos/google/gs201.dtsi` from the `omamobile` branch of [linux-omamobile](https://github.com/omamobile/linux-omamobile), as the reference for the comparison in part 4.
 
 ## How this was produced
 
@@ -28,7 +28,7 @@ dtc -I dtb -O dts -o 00.dts 00.dtb                   # decompile a base DTB
 mkdtboimg dump dtbo.img -b entry                     # the board dtbo table, one file per entry
 ```
 
-The `dtb` section of `vendor_kernel_boot` is several DTBs back to back. Each starts with the magic `0xd00dfeed` and carries its total size as a big-endian 32-bit number at offset 4, so a short loop splits them (two DTBs here). Compatible strings were collected with `grep -o 'compatible = "[^;]*;'` on the decompiled files and compared with `comm` on the sorted lists. `gs201.dtsi` came from `raw.githubusercontent.com/derekross/linux-omamobile/omamobile/arch/arm64/boot/dts/exynos/google/gs201.dtsi` (`K/`).
+The `dtb` section of `vendor_kernel_boot` is several DTBs back to back. Each starts with the magic `0xd00dfeed` and carries its total size as a big-endian 32-bit number at offset 4, so a short loop splits them (two DTBs here). Compatible strings were collected with `grep -o 'compatible = "[^;]*;'` on the decompiled files and compared with `comm` on the sorted lists. `gs201.dtsi` came from `raw.githubusercontent.com/omamobile/linux-omamobile/omamobile/arch/arm64/boot/dts/exynos/google/gs201.dtsi` (`K/`).
 
 **Phone** (`R/`, parts 2, 3 and 5), read-only, by exact name:
 
@@ -41,6 +41,27 @@ fastboot getvar <name>          # only the variables named in part 3; never getv
 ```
 
 **The live-versus-factory comparison** (part 5): `fdtoverlay -i 01.dtb -o merged_01.dtb entry.30` merges the B0 base tree with the MP board overlay, `fdtget -l merged_01.dtb /` lists its top-level nodes, and `comm` against the phone's node names (sorted) shows what is only live (`-13`) and what is only in the factory tree (`-23`). Repeat with `00.dtb` for A0.
+
+## 2026-12-26: operational notes (GPU firmware ABI, slot-B fallback `userdata` loss)
+
+Community bring-up reports on [#18](https://github.com/omamobile/omamobile/issues/18) (`CP3A.261005.005`, `DP21.261120.006`, `DP21.261204.009`) confirmed two operator-critical constraints:
+
+- **GPU firmware ABI (`rgx.fw.signed`)**: The Laguna `drm/imagination` driver expects the Android 17 DDK 25.3 ABI **`0x21`** (`CP3A.261005.005`, `356356` bytes, build ID `15684296`). Android 18 Beta images ship ABI **`0x29`** (`344068` bytes, build ID `16408897`), which hard-reboots after TF-A `START` on `mustang` (two owners' reports; not established for other phones).
+- **Slot-B fallback corrupts Linux `userdata`**: On both `blazer` and `mustang`, if slot B exhausts `retry-count` and the bootloader automatically falls back to stock Android on slot A, `/dev/sda35` (`userdata`) loses its valid ext4 superblock (and backup superblocks) and becomes unreadable. Keep backups of anything important on `userdata` before testing risky slot-B kernels.
+
+## 2026-11-24: stage 0, rooted stock Android 17 captures (resolving I1–I21)
+
+Read-only captures from an unlocked, Magisk-rooted **Pixel 10 Pro XL (`mustang`)** running stock Android 17 (`CP3A.261005.005`, bootloader `deepspace-17.4-16119390`, kernel `6.6.127-android15-8-g91d825611104-ab16252310-4k`, active `slot=_b`) resolve open questions `I1`–`I21` and "Still needs a phone" `#1`–`#6` without flashing or rebooting (`AI-assisted analysis`, raw captures kept strictly offline outside git):
+
+- **Silicon revision (`I15`, `#2`)** `[V]`: Boots `vendor_kernel_boot_b` `DTB[1]` **`/soc_compatible/B0`** (`description = "LGA B0"`, `product_id = <0x5>`, `major = <0x1>`, `minor = <0x0>`, `pkg_mode = <0x0>`), `ro.boot.hw.soc.rev = 2`, `/ehld-coreinstr` live (`google_ehld_coreinstr` loaded).
+- **CPUs (`I1`)** `[V]`: Eight cores (`0x0`..`0x700`): `2x 0xd80` (`cpu0`, `capacity 0x102`=258), `3x 0xd87` (`cpu1g0`, `0x37b`=891), `2x 0xd87` (`cpu1g1`, `0x37c`=892), `1x 0xd82` (`cpu2`, `0x400`=1024); `oscillator` = `38.4 MHz` (`BogoMIPS = 76.80`), stock cmdline sets `arm64.nomte`.
+- **Memory & `/proc/iomem` (`I2`, `I16`, `I17`)** `[V]`: All 8 `/memory@*` nodes are `0x80000000` (**2 GiB each = 16 GiB total**; `MemTotal: 15948992 kB`, `CmaTotal: 663552 kB`). Key static `no-map` `reserved-memory` ranges (`pkvm_guest_firmware` `0x8af00000`, `aoc` `0x8d200000`, `gsa-gme` `0xa2400000` + `gsa_reserved_log` `0xa61b0000`–`0xa61b3fff`, `gpu_fw` `0xb9f00000` 33 MiB, `abl` `0xbe000000` 16 MiB, `sec_dram` `0xf7000000` 142 MiB, `bl31_dram` `0xffe00000`) reconcile against `/proc/iomem`. Diffing `DTB[1]` vs live FDT confirms ABL strips `@...` unit addresses from `gsa-gme` / `gsa_reserved_log` and injects `pkvm_guest_firmware`, `sec_dram`, and `bl31_dram`.
+- **No bootloader framebuffer (`I18`, `#5`)** `[V]`: Neither `/chosen` nor `/reserved-memory` contains a `simple-framebuffer` or splash node (`abl@be000000` is 16 MiB `no-map` vs `1344x2992x4 = 0xf57000 = 15.34 MiB`, and `vs_drm.ko` has no splash memory-region handover). `SIMPLEFB_TRIG_CON` must remain unset until VeriSilicon `dc9x00` (`0xee00000`) scanout is probed.
+- **GPU (`I3`)** `[V]`: Imagination **PowerVR D-Series DXT-48-1536**, OpenGL ES 3.2 `build 25.3@6908880` (`pvrsrvkm.ko`, `gpu0@34800000`, `rgx` `0x34f00000`).
+- **UART (`I4`)** `[V]`: Base `DTB[1]` enables `serial0` (`/uart@db61000`, `lsion_cli16_uart`, MMIO `0xdb62000`, direct `GIC_SPI 688`, `earlycon=uart8250,mmio32,0xdb62000 ... console=ttyS0,115200n8`), which the MP overlay disables; live MP Android enables `serial2` (`/uart@3a321000`, `lsioe_cli9_uart`, `0x3a322000`, `/dev/ttyS2`, `uartclk = 200 MHz`, `irq 947` via `lsioe-level-aggr-4-intr@3a160400`), which is the **Modem UART** — Stage 1 debug console targets `serial0` (`0xdb62000`).
+- **Clocks, Power, Resets & IRQ Topology (`I5`, `I6`, `I7`)** `[V]`: Driven over CPM MailBox Array (`google,mba-ctrl` v2.0 `0x5260000`/`0x5261000` `GIC_SPI 250/251` -> `google,mba-cpm-iface`) -> `google,cpm-clk`, `google,cpm-rst`, `google,lga-power-controller` (`LPB 0x5` + `LPCM 0x8`), `google,cpm-irq`. GICv3 `#interrupt-cells = <4>` 4th cell is a `ppi-partitions` phandle (`0` for SPIs); peripheral aggregators use `google,{level,wide-level,pulse}-gia`, while `serial0`, CPM MBA, and DWC3 USB (`GIC_SPI 580/597/598`) wire directly to GICv3.
+- **USB & Watchdogs (`linux-omamobile` v7.3-rc6)** `[V]`/`[I]`: Upstream `v7.3-rc6` already carries flattened `google,lga-dwc3` (`0xc400000`) + `google,lga-usb-phy` (`0xc410000`, USB2 without `usb_phy_fw_2.27.0.bin`); verify CSR `0x0c45002c` (`USBCS_TOP_CTRL_CFG1`) vs stock `0x0c450028` (`usb_top_cfg_csr`) during hardware bring-up. Watchdogs `watchdog_cl0@200c4000` (24 s) and `cl1@200c5000` (30 s) use `google,wdt` (`key-unlock = <0xc0ffee>`).
+- **Pages, Modules, Slot A & Anti-Rollback (`I10`–`I14`, `I19`–`I21`, `#1`, `#3`, `#6`)** `[V]`: Active kernel uses 4K pages (`-4k`; 381 loaded modules, 203 early 4K `.ko`s in `vendor_kernel_boot_b`, 375 16K `.ko`s in `vendor_boot_b`). `bootctl` reports Slot A `bootable=1 / successful=0`, raw SHA-256 confirms `abl_a == abl_b` (`deepspace-17.4-16119390`), and `boot`/`init_boot` footers keep `AVB_ROLLBACK_INDEX=1791158400` / `2026-10-05`. Backup `NV_PARTS` includes `pinfo`, `trusty_persist`, `trusty_userdata`, `mfg_data` alongside standard radio NV, plus `NV_BACKUP_EXTRA="devinfo blenv rdbl"`.
 
 ## What the maintainer asked for in #18
 

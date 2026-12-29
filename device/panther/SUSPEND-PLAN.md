@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Pixel 7 (panther) suspend: s2idle, on the Pixel 7 Pro's path
 
-Status (2026-11-16): Z1, Z3, Z4 and P7 passed; Z2 found its cause. The screen comes back after s2idle (DISPLAY-PLAN D5, to come with the 90 Hz pull request), the RTC alarm wakes the phone ([linux-omamobile#201](https://github.com/derekross/linux-omamobile/pull/201), merged), and Power and Volume Down wake it too. Wi-Fi's hang after a resume is the firmware trapping on the freeze path (Z2g to Z2k); on `systemctl suspend` it hasn't trapped in 256 resumes. So device-panther unloads Wi-Fi around sleep by default (#475), and a check that reloads it when it is kept loaded (Z2l, Z2m) and two brcmfmac patches are pull requests to come. Z6 has standby numbers (Z6b to Z6k): asleep with Wi-Fi kept, about 284-296 mA with the memory bus at 2028 MHz (Z6c, Z6j) and 248-251 mA at 1014 MHz (Z6j, Z6k; the 1014 MHz floor is a kernel pull request to come); at 1014 MHz with Wi-Fi unloaded, 184-200 mA (Z6k). Power off powers off on a kernel with [linux-omamobile#233](https://github.com/derekross/linux-omamobile/pull/233) (P7); the kernel releases since `kernel-2026.11.13` carry it, so the upower drop-in waits only for off-mode charging (#788). Z5 hasn't run.
+Status (2026-11-16): Z1, Z3, Z4 and P7 passed; Z2 found its cause. The screen comes back after s2idle (DISPLAY-PLAN D5, to come with the 90 Hz pull request), the RTC alarm wakes the phone ([linux-omamobile#201](https://github.com/omamobile/linux-omamobile/pull/201), merged), and Power and Volume Down wake it too. Wi-Fi's hang after a resume is the firmware trapping on the freeze path (Z2g to Z2k); on `systemctl suspend` it hasn't trapped in 256 resumes. So device-panther unloads Wi-Fi around sleep by default (#475), and a check that reloads it when it is kept loaded (Z2l, Z2m) and two brcmfmac patches are pull requests to come. Z6 has standby numbers (Z6b to Z6k): asleep with Wi-Fi kept, about 284-296 mA with the memory bus at 2028 MHz (Z6c, Z6j) and 248-251 mA at 1014 MHz (Z6j, Z6k; the 1014 MHz floor is a kernel pull request to come); at 1014 MHz with Wi-Fi unloaded, 184-200 mA (Z6k). Power off powers off on a kernel with [linux-omamobile#233](https://github.com/omamobile/linux-omamobile/pull/233) (P7); the kernel releases since `kernel-2026.11.13` carry it, so the upower drop-in waits only for off-mode charging (#788). Z5's tier 1 sleep passed on 2026-12-20 (below); its alarm and inhibitor checks haven't run.
 
 The Pixel 7 Pro (cheetah, the same gs201) has done this work:
 `device/cheetah/SUSPEND-PLAN.md` explains s2idle on gs201, the wake
@@ -237,6 +237,18 @@ Then the Pixel 7 Pro's P3 and P5:
   an SSH session and charging inhibit it as the Pixel 7 Pro's table
   says.
 - Clear Omarchy's `suspend-off` toggle only once those pass.
+
+**First run (2026-12-20).** The phone took the published channel through
+`omarchy update` (omamobile-shell 0.2.181, omamobile-omarchy 0.1.66), so
+`omamobile-sleepd` and the keys fix are in. With the toggle on and
+Omarchy's Stay awake off (on since the install; the new shell respects it),
+Power darkened the screen and the phone slept about 2 s later; Power woke it
+(IRQ 105, `KEY_POWER`) and `omamobile-sleepd` lit the lock screen, 5 of 5 at
+the first press, 0 failed suspends ([NOTES](NOTES.md#2026-12-20-aoc-speakers-microphones-sensors-and-auto-sleep-on-a-second-pixel-7)). With the old
+shell (0.2.28) the waking press reached evdev but never Hyprland's binds: on
+resume aquamarine disables and enables the seat, and libinput drops the
+queued press. Not run yet: P3 (`tools/alarm-wake-test`) and P5's inhibitors
+(media, an SSH session, charging); `suspend-off` stays set.
 
 ### Z6. upower's critical action, and standby numbers (low risk)
 
@@ -1473,7 +1485,7 @@ on that for a reset from below the kernel. That reading was wrong.
 `systemd-pstore` is enabled on the phone: at every boot it moves the
 ramoops record out of `/sys/fs/pstore` into
 `/var/lib/systemd/pstore/console-ramoops-0`, always the same file name, so
-each boot overwrites the last one's record (derekross/omamobile#578
+each boot overwrites the last one's record (omamobile/omamobile#578
 found the same on the 8 Pro). By the time it was looked for, the reset's
 record had already been replaced by four later boots; checked on
 2026-11-09, only the newest file is there.

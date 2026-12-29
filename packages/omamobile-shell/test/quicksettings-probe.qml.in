@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+import QtQuick
+import QtTest
+import "TilesModel.js" as TilesModel
+
+TestCase {
+    id: root
+    name: "TileReads"
+    // Stand-ins for Quickshell's Process and StdioCollector: the test ends a
+    // read or an action itself, in Quickshell's order (output, then exit).
+    component StdioCollector: QtObject {
+        property bool waitForEnd
+        property string text
+        signal streamFinished
+    }
+    component Process: QtObject {
+        property bool running: false
+        property var command
+        property QtObject stdout
+        signal exited
+        function end(text) {
+            if (stdout) {
+                stdout.text = text;
+                stdout.streamFinished();
+            }
+            running = false;
+            exited();
+        }
+    }
+    PROBE
+    readonly property bool shown: probedOn("stay-awake", "stayawake")
+    function init() {
+        probeLater.stop();
+        probeAgain = false;
+        probeProc.running = false;
+        actionProc.running = false;
+        actionQueue = [];
+        optimistic = ({});
+        probed = { stayawake: "off" };
+    }
+    function test_readInFlightKeepsTheTap() {
+        refreshProbe();
+        runTileAction("stay-awake", true);
+        verify(shown);
+        actionProc.end("");
+        probeProc.end("stayawake=off");
+        verify(shown, "a read from before the tap doesn't undo it");
+        verify(probeProc.running, "and one more read follows");
+        probeProc.end("stayawake=on");
+        verify(shown);
+        verify(!probeProc.running);
+        compare(optimistic["stay-awake"], undefined);
+    }
+    function test_failedActionShowsTheRealState() {
+        runTileAction("stay-awake", true);
+        actionProc.end("");
+        probeProc.end("stayawake=off");
+        verify(!shown);
+        verify(!probeProc.running);
+    }
+    function test_detachedActionKeepsTheTap() {
+        setOptimistic("stay-awake", true);
+        probeLater.restart();
+        refreshProbe();
+        probeProc.end("stayawake=off");
+        verify(shown, "until probeLater has read");
+        probeLater.stop();
+        probeLater.triggered();
+        verify(probeProc.running);
+        probeProc.end("stayawake=off");
+        verify(!shown);
+    }
+}

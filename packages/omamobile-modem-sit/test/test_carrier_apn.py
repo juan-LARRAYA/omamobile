@@ -186,6 +186,43 @@ class CarrierApnTests(unittest.TestCase):
         found = self.look('310', '410')
         self.assertEqual((found['ims_first'], found['internet_cid'], found['profiles']), (None, None, []))
 
+    def test_mvno_longest_imsi_prefix_wins_and_invalid_prefix_ignored(self):
+        path = os.path.join(self.dir, 'mvno.conf')
+        Path(path).write_text(
+            '[310/260]\nname = Host\napn = host.example\n'
+            '[310/260:imsi=3102609]\nname = BroadMVNO\napn = broad.example\nims_first = yes\n'
+            '[310/260:imsi=31026097]\nlike = 310/260:imsi=3102609\napn = exact.example\n'
+            '[310/260:imsi=bad]\nname = Bad1\napn = bad1.example\n'
+            '[310/260:imsi=31041097]\nname = BadPLMN\napn = badplmn.example\n'
+            '[310/260:imsi=310260]\nname = TooShort\napn = short.example\n')
+        subscriber = '310260970123456'
+        mvno = carrier_apn.lookup(subscriber, self.db, path)
+        self.assertEqual((mvno['apn'], mvno['ims_first'], mvno['carrier'], mvno['source']),
+                         ('exact.example', True, 'BroadMVNO', 'override'))
+        self.assertNotIn('0123456', repr(mvno))
+        self.assertNotIn('31026097', repr(mvno))
+        host = carrier_apn.lookup('310260000123456', self.db, path)
+        self.assertEqual((host['apn'], host['carrier'], host['source']), ('host.example', 'Host', 'override'))
+        bad = os.path.join(self.dir, 'mvno-bad-only.conf')
+        Path(bad).write_text('[310/260:imsi=notdigits]\napn = bad.example\n')
+        self.assertEqual(carrier_apn.lookup(subscriber, self.db, bad)['source'], 'carrier-database')
+
+    def test_shipped_overrides_match_google_fi_without_hijacking_tmobile(self):
+        import data_call
+        fi = carrier_apn.lookup('310260970123456', self.db, str(OVERRIDES))
+        self.assertEqual((fi['apn'], fi['attach_apn'], fi['ims_apn'], fi['carrier'], fi['source']),
+                         ('h2g2', 'h2g2', 'ims', 'Google Fi', 'override'))
+        self.assertEqual(fi['profiles'], [
+            ('0', 'h2g2; types=default,supl,mms,fota,cbs,ia; ip=ipv6; roaming_ip=ipv4'),
+            ('1', 'h2g2-T; types=dun; ip=ipv6; roaming_ip=ipv4'),
+            ('2', 'ims; types=ims; ip=ipv6; roaming_ip=ipv4v6')])
+        self.assertEqual(fi['refused'], [])
+        for key, value in fi['profiles']:
+            parsed = data_call.parse_profile(key, value)
+            self.assertTrue(parsed.apn)
+        tmo = carrier_apn.lookup('310260000123456', self.db, str(OVERRIDES))
+        self.assertEqual((tmo['apn'], tmo['source']), ('wholesale.example', 'carrier-database'))
+
 
 @unittest.skipUnless(SYSTEM_DB.exists(), 'mobile-broadband-provider-info is not installed')
 class SystemDatabaseTests(unittest.TestCase):
@@ -199,6 +236,9 @@ class SystemDatabaseTests(unittest.TestCase):
 
     def test_t_mobile(self):
         self.assertEqual(self.look('310', '260')['apn'], 'fast.t-mobile.com')
+
+    def test_google_fi(self):
+        self.assertEqual(carrier_apn.lookup('310260970000000', str(SYSTEM_DB), str(OVERRIDES))['apn'], 'h2g2')
 
     def test_vodafone_italy_not_a_reseller(self):
         found = self.look('222', '10')

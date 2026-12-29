@@ -36,6 +36,9 @@
 #    name (gs201_pcie_cp_pm_notify, kept in the symbol table: the modules are
 #    stripped of debug information only). An older kernel, an older slot or
 #    a module that can't be found or read keeps the inhibitor.
+#    Rango uses the built-in Laguna root complex. Check the guard on the
+#    bound modem controller itself. The GS201 compatibility module does
+#    not establish an early refusal on Rango.
 #
 # Anything this script can't decide is a no: check exits 0 only on a yes,
 # and inhibit exits 1 (skip the lock) only on that same yes. If the script is
@@ -53,6 +56,8 @@ DISABLE=${OMAMOBILE_MODEM_SUSPEND_DISABLE:-/etc/omamobile/modem-suspend-disable}
 # The link module's file for the running kernel (the test names its own).
 LINK_MODULE=${OMAMOBILE_MODEM_LINK_MODULE:-}
 LINK_MODULE_NAME=pcie_gs201_cp
+SYSFS=${OMAMOBILE_MODEM_SYSFS:-/sys}
+DT_COMPATIBLE=${OMAMOBILE_MODEM_DT_COMPATIBLE:-$SYSFS/firmware/devicetree/base/compatible}
 
 say() { printf 'omamobile-modem: %s\n' "$*" >&2; }
 
@@ -68,8 +73,35 @@ module_text() {
   esac
 }
 
+rango_early_refusal() {
+  local dt_node dev node guard
+  dt_node=$(readlink -e "$SYSFS/firmware/devicetree/base/soc/pcie@c500000") || return 1
+  for dev in "$SYSFS/bus/platform/drivers/google-lga-pcie/"*; do
+    [[ -L $dev && -L $dev/of_node ]] || continue
+    # A node that can't be read leaves open which controller this is.
+    node=$(readlink -e "$dev/of_node") || return 1
+    [[ $node == "$dt_node" ]] || continue
+    guard=$(cat "$dev/modem_sleep_guard" 2>/dev/null) || continue
+    [[ $guard == 1 ]] && return 0
+  done
+  return 1
+}
+
 early_refusal() {
   local mod=$LINK_MODULE n
+  if [[ ! -s $DT_COMPATIBLE ]]; then
+    why="could not read the running device-tree identity"
+    return 1
+  fi
+  grep -Fzxq 'google,lga-rango' "$DT_COMPATIBLE" 2>/dev/null
+  case $? in
+    0)
+      rango_early_refusal && return 0
+      why="Rango's Laguna modem PCIe controller has no active early sleep guard"
+      return 1 ;;
+    1) ;; # The legacy modem drivers retain the module marker check below.
+    *) why="could not read the running device-tree identity"; return 1 ;;
+  esac
   if [[ -z $mod ]]; then
     mod=$(modinfo -k "$(uname -r)" -n "$LINK_MODULE_NAME" 2>/dev/null) || mod=
   fi

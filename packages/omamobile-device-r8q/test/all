@@ -215,11 +215,63 @@ grep -qx 'Environment=TQFTP_QRTR_VERSION=3' 10-r8q-tqftpserv.conf
 grep -q 'ConditionPathExists=/lib/firmware/qcom/sdx55m/apps.mbn' omamobile-r8q-modem-sahara.service
 grep -q 'ConditionPathExists=/lib/firmware/qcom/sdx55m/apps.mbn' omamobile-r8q-modem-efs.service
 grep -q '/dev/wwan0sahara1.*--idle 0' omamobile-r8q-modem-efs.service
-for f in 77-mm-r8q-ignore.rules 10-r8q-tqftpserv.conf r8q-sahara run17_diag.py omamobile-r8q-modem-sahara.service omamobile-r8q-modem-efs.service; do
+for f in 77-mm-r8q-ignore.rules 10-r8q-tqftpserv.conf r8q-sahara run17_diag.py omamobile-r8q-modem-sahara.service omamobile-r8q-modem-efs.service r8q-modem-wda omamobile-r8q-modem-wda.service 10-r8q-modemmanager.conf; do
   grep -q "$f" PKGBUILD
 done
 ! grep -q 'omamobile-r8q-modem-sahara\.service.*wants\|wants/omamobile-r8q-modem-sahara\.service' PKGBUILD || exit 1
 ! grep -q 'omamobile-r8q-modem-efs\.service.*wants\|wants/omamobile-r8q-modem-efs\.service' PKGBUILD || exit 1
+! grep -q 'omamobile-r8q-modem-wda\.service.*wants\|wants/omamobile-r8q-modem-wda\.service' PKGBUILD || exit 1
+# SDX55M PCIe2 QMAPv5 WDA helper + ModemManager multiplex drop-in.
+test -x r8q-modem-wda
+sh -n r8q-modem-wda
+grep -q 'wwan\*qmi\*.*0x17cb.*0x0306.*omamobile-r8q-modem-wda\.service' 77-mm-r8q-ignore.rules
+grep -qx 'ConditionPathExists=/dev/wwan0qmi0' omamobile-r8q-modem-wda.service
+grep -qx 'ExecStartPre=-/usr/bin/timeout 20 /usr/lib/omamobile/r8q/r8q-modem-wda' 10-r8q-modemmanager.conf
+# Bounded ExecStartPre: the helper's retry loop must not outrun systemd's
+# start timeout on a silent modem (a leading '-' ignores failure, not timeout).
+grep -q 'libqmi' PKGBUILD
+grep -qx 'ExecStart=/usr/bin/ModemManager --test-multiplex-requested' 10-r8q-modemmanager.conf
+wda_tmp=$(mktemp -d)
+# Case 1: missing QMI device -> silent no-op (exit 0).
+QMI_DEV="$wda_tmp/missing" QMICLI="$wda_tmp/fake-qmicli" ./r8q-modem-wda
+# Case 2: already qmapv5 16384 -> skips set-data-format.
+: > "$wda_tmp/qmi0"
+cat > "$wda_tmp/fake-qmicli" <<'WDAEOF'
+#!/bin/sh
+echo "$*" >> "$WDA_LOG"
+case "$*" in
+  *--wda-get-data-format=*)
+    if [ -f "$WDA_ALREADY" ]; then
+      printf "  Uplink data aggregation protocol: 'qmapv5'\nDownlink data aggregation protocol: 'qmapv5'\nDownlink data aggregation max size: '16384'\n"
+    else
+      printf "  Uplink data aggregation protocol: 'disabled'\nDownlink data aggregation protocol: 'disabled'\nDownlink data aggregation max size: '0'\n"
+    fi
+    ;;
+  *--wda-set-data-format=*)
+    if [ -f "$WDA_FAIL_ONCE" ]; then
+      rm -f "$WDA_FAIL_ONCE"
+      echo "error: QMI protocol error (1): 'MalformedMessage'" >&2
+      exit 1
+    fi
+    printf "  Uplink data aggregation protocol: 'qmapv5'\nDownlink data aggregation protocol: 'qmapv5'\nDownlink data aggregation max size: '16384'\n"
+    ;;
+esac
+WDAEOF
+chmod +x "$wda_tmp/fake-qmicli"
+: > "$wda_tmp/already"
+WDA_LOG="$wda_tmp/log1" WDA_ALREADY="$wda_tmp/already" QMI_DEV="$wda_tmp/qmi0" \
+  QMICLI="$wda_tmp/fake-qmicli" WDA_RETRIES=3 WDA_SLEEP=0 ./r8q-modem-wda
+grep -q -- '--wda-get-data-format=ep-type=pcie,ep-iface-number=4' "$wda_tmp/log1"
+! grep -q -- '--wda-set-data-format' "$wda_tmp/log1" || exit 1
+# Case 3: raw-ip + transient failure -> retries and configures pcie/4 qmapv5 16384.
+rm -f "$wda_tmp/already"
+: > "$wda_tmp/fail_once"
+WDA_LOG="$wda_tmp/log2" WDA_ALREADY="$wda_tmp/already" WDA_FAIL_ONCE="$wda_tmp/fail_once" \
+  QMI_DEV="$wda_tmp/qmi0" QMICLI="$wda_tmp/fake-qmicli" WDA_RETRIES=3 WDA_SLEEP=0 \
+  ./r8q-modem-wda >/dev/null
+grep -q -- '--wda-set-data-format=link-layer-protocol=raw-ip,ul-protocol=qmapv5,dl-protocol=qmapv5,dl-max-datagrams=32,dl-datagram-max-size=16384,ep-type=pcie,ep-iface-number=4' "$wda_tmp/log2"
+[ "$(grep -c -- '--wda-set-data-format' "$wda_tmp/log2")" -eq 2 ]
+rm -rf "$wda_tmp"
 echo ok modem-optin
 # Arch half of the storage guard.
 test -f 10-omamobile-storage.rules

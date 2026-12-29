@@ -45,7 +45,7 @@ DEFAULTS = {
                 'nr': 'off', 'sim_timeout': '120', 'register_timeout': '180'},
     # Extra modem-managed data profiles, one per line (data_call.parse_profile).
     'profiles': {},
-    'data': {'route': 'yes', 'metric': '700', 'roaming': 'yes'},
+    'data': {'enabled': 'yes', 'route': 'yes', 'metric': '700', 'roaming': 'yes'},
     'control': {'group': 'wheel', 'follow_screen': 'no'},
     'audio': {'card': 'none', 'mic_boost_db': '6', 'earpiece': 'yes'},
 }

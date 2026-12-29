@@ -25,7 +25,9 @@ cat > "$t/out/initramfs/lib/ld-musl-aarch64.so.1" <<'SH'
 #!/bin/bash
 echo "loader $*" >> "$CALLS"
 [[ $* == *' -l '* && ${LOAD_FAIL:-0} == 1 ]] && { echo 'fixture: cannot load' >&2; exit 1; }
-[[ $* == *' -e'* ]] && echo "$RANDOM-after" > "$BOOT"
+# Write the new boot id atomically: a plain "> $BOOT" truncates first, and a
+# poll landing in that gap reads an empty id and calls it a new boot.
+[[ $* == *' -e'* ]] && { echo "$RANDOM-after" > "$BOOT.tmp.$$" && mv -f "$BOOT.tmp.$$" "$BOOT"; }
 exit 0
 SH
 chmod +x "$t/out/initramfs/lib/ld-musl-aarch64.so.1"
@@ -39,7 +41,11 @@ cmd=${cmd//\/run\/omamobile-fp/$PHONE/fp}
 printf '%s\n' "$cmd" >> "$CALLS"
 case $cmd in
   true) exit 0 ;;
-  *boot_id*) cat "$BOOT"; echo fixture-uname; echo '1.00 1.00'; exit 0 ;;
+  # The id alone gets one line: with the poll's three it never equals the
+  # poll's first line, and an unchanged id counts as a new boot.
+  *boot_id*uname*) cat "$BOOT"; echo fixture-uname; echo '1.00 1.00'; exit 0 ;;
+  *boot_id*) cat "$BOOT"; exit 0 ;;
+  *'kexec -e'*) [[ ${NO_REBOOT:-0} == 0 ]] || exit 0 ;;
 esac
 exec bash -c "$cmd"
 SH
@@ -51,13 +57,13 @@ cat > "$t/bin/systemctl" <<'SH'
 echo "${MODEM_STATE:-inactive}"
 SH
 # No waiting in the fixture, and nothing may touch a real transport.
-printf '#!/bin/sh\nexec /bin/sleep 0.1\n' > "$t/bin/sleep"
+printf '#!/bin/sh\nexec /bin/sleep ${WAIT:-0.1}\n' > "$t/bin/sleep"
 for cmd in ssh fastboot dd; do printf '#!/bin/sh\necho forbidden-command >&2\nexit 99\n' > "$t/bin/$cmd"; done
 chmod +x "$t/repo/tools/phone-ssh" "$t/bin/"*
 export PATH="$t/bin:$PATH" RUN="$t/run" CALLS="$t/calls" BOOT="$t/boot" KERNEL_OUT="$t/out" CLANG_DIR=/unused PHONE="$t/phone"
 fail() { echo "not ok - $*" >&2; cat "$t/log" "$t/calls" >&2; exit 1; }
 pass() { echo "ok - $*"; }
-reset() { rm -rf "$RUN"; mkdir -p "$RUN"; : > "$CALLS"; echo before > "$BOOT"; rm -rf "$PHONE"; mkdir -p "$PHONE"; unset LOAD_FAIL MODEM_STATE; }
+reset() { rm -rf "$RUN"; mkdir -p "$RUN"; : > "$CALLS"; echo before > "$BOOT"; rm -rf "$PHONE"; mkdir -p "$PHONE"; unset LOAD_FAIL MODEM_STATE NO_REBOOT WAIT; }
 installed() { mkdir -p "$PHONE/systemd" "$PHONE/fp"; }
 
 reset
@@ -75,6 +81,13 @@ grep -q fixture-uname "$t/log" || fail 'the new kernel was not reported'
 grep -q -- "^loader .*--reuse-cmdline --append=fbcon=font:TER16x32$" "$t/calls" \
   || fail 'from the initramfs the command line got more than the font'
 pass 'kexec runs the staged kexec through the staged musl loader and waits for a new boot'
+
+reset
+export NO_REBOOT=1 WAIT=0
+if "$t/repo/bin/omamobile" kexec > "$t/log" 2>&1; then fail 'a phone that never rebooted was reported as back'; fi
+grep -q 'phone did not come back after kexec' "$t/log" || fail 'a phone that never rebooted failed for another reason'
+grep -q 'kexec -e' "$t/calls" || fail 'the phone that never rebooted was not told to jump'
+pass 'a phone that keeps its boot id is not reported as back'
 
 # Nothing sent, nothing loaded, no jump
 refused() {

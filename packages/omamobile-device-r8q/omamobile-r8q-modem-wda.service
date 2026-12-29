@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# Triggered by udev when the SDX55M PCIe2 QMI port (/dev/wwan0qmi0) appears.
+# Configures QMAPv5 on PCIe endpoint 4 (mhi_hwip0) before bearers connect.
+[Unit]
+Description=Omamobile: r8q SDX55M WDA PCIe endpoint data format
+ConditionPathExists=/dev/wwan0qmi0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile/r8q/r8q-modem-wda

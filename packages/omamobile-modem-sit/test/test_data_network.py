@@ -186,6 +186,68 @@ class DeviceTests(unittest.TestCase):
         # nothing after rmnet0 was touched
         self.assertFalse([c for c in commands if 'rmnet1' in c])
 
+    def run_carrier(self, results, routes='[]', stop_at=None, end_at=None):
+        """find_carrier on a clock that only its sleeps move. results: what
+        each find_device call does, a device or None for no answer."""
+        clock = {'now': 0}
+        looked = []
+        results = list(results)
+        def find(address, cid, stopped):
+            looked.append(clock['now'])
+            dev = results.pop(0)
+            if dev is None:
+                raise data_network.NothingAnswered('no answer')
+            return dev
+        def sleep(seconds):
+            clock['now'] += seconds
+        def run(*args):
+            text = routes(clock['now']) if callable(routes) else routes
+            if text is None:
+                raise RuntimeError('Cellular network operation failed: ip')
+            return text.encode()
+        with patch.object(data_network, 'find_device', find), \
+             patch.object(data_network, 'run', run), \
+             patch.object(data_network.time, 'sleep', sleep), \
+             patch.object(data_network.time, 'monotonic', lambda: clock['now']), \
+             patch('builtins.print') as printed:
+            try:
+                dev = data_network.find_carrier(
+                    '192.0.2.10', 1, stopped=lambda: stop_at is not None and clock['now'] >= stop_at,
+                    ended=lambda: end_at is not None and clock['now'] >= end_at)
+            except InterruptedError:
+                dev = 'interrupted'
+        return dev, looked, clock['now'], printed.call_count
+
+    def test_no_answer_is_tried_again_with_a_growing_wait(self):
+        wifi = '[{"dst": "default", "dev": "wlan0", "metric": 600}]'
+        dev, looked, _, lines = self.run_carrier([None] * 7 + ['rmnet1'], routes=wifi)
+        self.assertEqual(dev, 'rmnet1')
+        self.assertEqual([b - a for a, b in zip(looked, looked[1:])], [10, 20, 40, 80, 160, 300, 300])
+        self.assertEqual(lines, 1)      # said once, not at every try
+
+    def test_with_no_other_way_out_the_wait_stays_at_a_minute(self):
+        for routes in ('[]', None):     # None: `ip` fails
+            _, looked, _, _ = self.run_carrier([None] * 5 + ['rmnet0'], routes=routes)
+            self.assertEqual([b - a for a, b in zip(looked, looked[1:])], [10, 20, 40, 60, 60])
+
+    def test_losing_wifi_ends_a_long_wait(self):
+        wifi = '[{"dst": "default", "dev": "wlan0", "metric": 600}]'
+        # The sixth wait would be 300 s from 310; Wi-Fi goes at 400.
+        _, looked, _, _ = self.run_carrier([None] * 6 + ['rmnet0'],
+                                           routes=lambda now: wifi if now < 400 else '[]')
+        self.assertEqual(looked[-2], 310)
+        self.assertLessEqual(looked[-1], 405)
+
+    def test_a_stop_or_the_bearers_end_stops_the_wait(self):
+        for when in ({'stop_at': 4}, {'end_at': 4}):
+            dev, looked, now, _ = self.run_carrier([None], **when)
+            self.assertEqual((dev, looked, now), ('interrupted', [0], 4))
+
+    def test_only_an_unanswered_probe_is_tried_again(self):
+        with patch.object(data_network, 'find_device', side_effect=RuntimeError('other')):
+            with self.assertRaisesRegex(RuntimeError, 'other'):
+                data_network.find_carrier('192.0.2.10', 1, lambda: False, lambda: False)
+
     def test_a_stale_record_is_cleared_at_start(self):
         commands = []
         class Done:
@@ -202,6 +264,37 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(commands, [('ip', 'route', 'del', 'default', 'dev', 'rmnet2', 'metric', '700'),
                                     ('ip', 'addr', 'flush', 'dev', 'rmnet2'),
                                     ('ip', 'link', 'set', 'dev', 'rmnet2', 'down')])
+
+
+class SwitchedOffTests(unittest.TestCase):
+    """Boot and sitd's reconnect start the service; the stored choice holds."""
+
+    def start(self, config):
+        class Started(Exception):
+            pass
+        commands = []
+        with tempfile.TemporaryDirectory() as temp:
+            conf = Path(temp) / 'modem-sit.conf'
+            conf.write_text(config)
+            with patch.object(data_network.paths, 'CONFIG', conf), \
+                 patch.object(data_network.paths, 'RUN', Path(temp)), \
+                 patch.object(data_network, 'INTERFACE', Path(temp) / 'data-interface'), \
+                 patch.object(data_network, 'run', lambda *a: commands.append(a)), \
+                 patch.object(data_network, 'wait_for_bearer', side_effect=Started):
+                try:
+                    data_network.main()
+                    started = False
+                except Started:
+                    started = True
+        self.assertEqual(commands, [])
+        return started
+
+    def test_off_ends_the_service_before_it_touches_the_network(self):
+        self.assertFalse(self.start('[data]\nenabled = no\n'))
+
+    def test_on_missing_or_unknown_goes_on(self):
+        for config in ('[data]\nenabled = yes\n', '[data]\nroaming = yes\n', '', '[data]\nenabled = maybe\n'):
+            self.assertTrue(self.start(config), config)
 
 
 class RunDirTests(unittest.TestCase):

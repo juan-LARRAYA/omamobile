@@ -20,12 +20,17 @@ turns the screen back to portrait for the same reason. The shell's lock
 state is polled once a second only while the screen is not in plain
 portrait or an orientation is waiting.
 
+A Hyprland config reload (a setting that ends in hyprctl reload) puts the
+monitor back to its configured transform: after Hyprland's configreloaded
+event the rotation is applied again.
+
   omamobile-autorotate [--monitor NAME] [--dry-run]
 """
 import argparse
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 
@@ -49,7 +54,19 @@ def lock_path():
 
 
 def hyprctl(*args):
-    return subprocess.run(['hyprctl', *args], capture_output=True, text=True)
+    # A hung or missing hyprctl must not stall the rotate loop: give up after
+    # 5 s and hand back a failed result instead of raising.
+    try:
+        return subprocess.run(['hyprctl', *args], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(['hyprctl', *args], 1, '', str(e))
+
+
+def event_socket_path():
+    """Hyprland's event socket, or None outside a session."""
+    runtime = os.environ.get('XDG_RUNTIME_DIR')
+    instance = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE')
+    return os.path.join(runtime, 'hypr', instance, '.socket2.sock') if runtime and instance else None
 
 
 def shell_locked(dry_run=False):
@@ -73,6 +90,18 @@ def monitor(name=None):
         if name is None or m.get('name') == name:
             return m.get('name'), m.get('scale', 1.0)
     return None, None
+
+
+def monitor_transform(name=None):
+    """The transform the given monitor has now, or the first one's."""
+    try:
+        mons = json.loads(hyprctl('-j', 'monitors').stdout or '[]')
+    except json.JSONDecodeError:
+        mons = []
+    for m in mons:
+        if name is None or m.get('name') == name:
+            return m.get('transform')
+    return None
 
 
 def apply(transform, name=None, dry_run=False):
@@ -103,6 +132,7 @@ class Rotator:
         self.current = None
         self.wanted = None      # the phone's orientation, applied once the shell unlocks
         self.lock_poll = 0      # GLib source id of the lock poll, 0 while idle
+        self._watch_hyprland()
         self.bus.signal_subscribe(NAME, 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
                                   PATH, None, Gio.DBusSignalFlags.NONE, self._changed)
         Gio.bus_watch_name_on_connection(self.bus, NAME, Gio.BusNameWatcherFlags.NONE,
@@ -173,6 +203,51 @@ class Rotator:
             return
         self.current = t
         apply(t, self.args.monitor, self.args.dry_run)
+
+    def _watch_hyprland(self):
+        """Follow Hyprland's events; try again every 5 s while it isn't there."""
+        path = event_socket_path()
+        if path is None:
+            log('no HYPRLAND_INSTANCE_SIGNATURE: a config reload will undo the rotation')
+            return False
+        self.events = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.event_tail = b''
+        try:
+            self.events.connect(path)
+        except OSError:
+            self.events.close()
+            GLib.timeout_add_seconds(5, self._watch_hyprland)
+            return False
+        self.events.setblocking(False)
+        GLibUnix.fd_add_full(GLib.PRIORITY_DEFAULT, self.events.fileno(),
+                             GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR,
+                             self._hyprland_event)
+        return False
+
+    def _hyprland_event(self, fd, condition):
+        try:
+            data = self.events.recv(65536)
+        except BlockingIOError:
+            return True
+        except OSError:
+            data = b''
+        if not data:
+            self.events.close()
+            GLib.timeout_add_seconds(5, self._watch_hyprland)
+            return False
+        *lines, self.event_tail = (self.event_tail + data).split(b'\n')
+        if any(line.startswith(b'configreloaded>>') for line in lines):
+            self._config_reloaded()
+        return True
+
+    def _config_reloaded(self):
+        # Hyprland has applied its configured monitor rules before the event
+        if self.current is None or monitor_transform(self.args.monitor) == self.current:
+            return
+        if self.current != 0 and shell_locked(self.args.dry_run):
+            return      # just locked: _lock_tick makes it portrait
+        log('config reloaded')
+        apply(self.current, self.args.monitor, self.args.dry_run)
 
     def _poll_lock(self):
         if not self.lock_poll:

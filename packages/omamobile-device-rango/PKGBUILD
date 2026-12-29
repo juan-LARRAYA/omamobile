@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT
+pkgname=omamobile-device-rango
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Omamobile support for the Google Pixel 10 Pro Fold (rango): dual-panel Hyprland setup, graphics env selection, thermal/bypass guard, storage guard, and kernel module autoloading"
+arch=(aarch64)
+url="https://github.com/omamobile/omamobile"
+license=(MIT)
+depends=(bash python systemd util-linux omamobile-keyring)
+optdepends=(
+  'bluez-utils: btmgmt tool for bootloader Bluetooth address provisioning'
+  'chromium: default Wayland web browser using CHROMIUM_USER_FLAGS'
+)
+provides=(omamobile-device omamobile-modem-policy omamobile-sitd-policy)
+conflicts=(omamobile-device)
+backup=(etc/pacman.d/omamobile-mirrorlist)
+install=omamobile-device-rango.install
+makedepends=(gcc)
+
+build() {
+  "$startdir/build" "$srcdir/build"
+}
+
+package() {
+  "$startdir/install" "$pkgdir" "$srcdir/build"
+}

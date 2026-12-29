@@ -7,7 +7,7 @@
 It rings for calls, writes the call log, stores incoming SMS and raises
 notifications, and serves `org.omamobile.Phone1` and
 `org.omamobile.Messages1`. It comes from the
-[omatel](https://github.com/derekross/omatel) repository
+[omatel](https://github.com/omamobile/omatel) repository
 (GPL-3.0-or-later), which also holds the crates the apps share. This
 package builds a pinned release from it.
 
@@ -31,7 +31,7 @@ until the plan's §3.3 tests pass.
 1. Tag the release `vX.Y.Z` in omatel and push the tag.
 2. Set `pkgver` here.
 3. Put the sha256 of GitHub's tarball in `sha256sums`:
-   `curl -sL https://github.com/derekross/omatel/archive/refs/tags/vX.Y.Z.tar.gz | sha256sum`.
+   `curl -sL https://github.com/omamobile/omatel/archive/refs/tags/vX.Y.Z.tar.gz | sha256sum`.
 4. Run `tools/build-packages packages/omatel`.
 
 The apps pin omatel's crates to a tag in their `Cargo.lock`, so a release

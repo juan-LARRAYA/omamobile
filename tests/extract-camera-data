@@ -5,14 +5,17 @@
 # page count, so a reference to a lower page must not land 8 GiB too high.
 # Synthetic instruction words in a stand-in image go through the tool's own
 # PLT-stub, settings-provider, virtual-table and string-reference finders,
-# with negative, zero and positive displacements and both limits.
+# with negative, zero and positive displacements and both limits. Also
+# exercise IMX858 mode selection and both zumapro PHY transaction layouts.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 python3 -I -B - tools/extract-camera-data <<'PY'
 import importlib.machinery
 import importlib.util
+from pathlib import Path
 import struct
 import sys
+import tempfile
 import types
 
 # The tool only needs unicorn and pyelftools to load and run a HAL; the
@@ -297,6 +300,170 @@ check("byte size shared by both layouts can have one complete series",
       lambda: layout(new, common), (stride, new))
 check("byte size shared by both layouts rejects two complete series",
       lambda: layout(set(old + new), common), None)
+
+
+def refuses(fn):
+    try:
+        fn()
+    except SystemExit as e:
+        return str(e).startswith("error: ")
+    return False
+
+
+# Synthetic RAW10 readout: two PLLs driven from the board's oscillator,
+# 6400 pixels x 4096 lines at 30 fps. No physical sensor settings needed.
+def imx858_candidate(size, *, tag=1, change=None, record=None):
+    w, h = size
+    regs = {0x0111: 3, 0x0112: 10, 0x0113: 10, 0x0114: 2,
+            0x0301: 4, 0x0303: 1, 0x0305: 1, 0x0307: 32, 0x030D: 1, 0x030F: 80,
+            0x0340: 16, 0x0342: 25, 0x034C: w >> 8, 0x034D: w & 255,
+            0x034E: h >> 8, 0x034F: h & 255}
+    regs.update(change or {})
+    addr = len(records)
+    rec = bytearray(1432)
+    struct.pack_into("<ffII", rec, 0, 10, 30, w, h)
+    struct.pack_into("<I4xI", rec, 0x150, 786432000, round(1966080000 * 3 * 16 / 70))
+    if record:
+        struct.pack_into("<I", rec, *record)
+    records.extend(rec)
+    return [(1, tag, 0)], [(addr, [(r, v, 0) for r, v in regs.items()])], 1432
+
+
+records = bytearray()
+image = types.SimpleNamespace(read=lambda a, n: records[a:a+n])
+back, front = (4032, 3024), (3840, 2736)
+rear1, rear2 = imx858_candidate(back), imx858_candidate(back)
+selfie = imx858_candidate(front, tag=2)
+for camera, size in (("uw", back), ("tele", back), ("front", front)):
+    for variants in ([rear1, selfie, rear2], [selfie, rear2, rear1]):
+        init, modes = tool.imx858_select(image, variants, camera)
+        info = modes[0][0]
+        check(f"IMX858 {camera} is selected by geometry, independent of order",
+              lambda: (info["width"], info["height"]), size)
+    with tempfile.TemporaryDirectory() as tmp:
+        name, run = tool.SENSORS[f"imx858-{camera}"]
+        path = Path(tmp) / name
+        old_emu, old_candidates = tool.Emu, tool.samsung_candidates
+        try:
+            tool.Emu = lambda _: image
+            tool.samsung_candidates = lambda *a, **kw: variants
+            run(None, types.SimpleNamespace(list=False), path)
+        finally:
+            tool.Emu, tool.samsung_candidates = old_emu, old_candidates
+        raw = path.read_bytes()
+        check(f"IMX858 {camera} file name, version, count, chip, RGGB and size",
+              lambda: (name, struct.unpack_from("<I4H", raw), struct.unpack_from("<HH", raw, 28)),
+              (f"imx858-{camera}.bin", (tool.FW_MAGIC, 1, 1, 0x0858, 0), size))
+
+for case, variants in (
+        ("missing rear", [selfie]),
+        ("ambiguous rear", [rear1, imx858_candidate(back, tag=2)]),
+        ("wrong stride", [(rear1[0], rear1[1], 1424)]),
+        ("delay in init", [([(1, 1, 2)], rear1[1], 1432)]),
+        ("16-bit write", [imx858_candidate(back, change={1: 256})]),
+        ("wrong lane count", [imx858_candidate(back, change={0x0114: 1})]),
+        ("different bit depth", [imx858_candidate(back, change={0x0112: 12})]),
+        ("mirrored mode", [imx858_candidate(back, change={0x0101: 1})]),
+        ("odd crop", [imx858_candidate(back, change={0x0345: 1})]),
+        ("missing PLL", [imx858_candidate(back, change={0x0307: 0})]),
+        ("wrong geometry", [imx858_candidate(back, record=(8, 1))]),
+        ("wrong pixel rate", [imx858_candidate(back, record=(0x150, 1))]),
+        ("wrong C-PHY throughput", [imx858_candidate(back, record=(0x158, 1))])):
+    check(f"IMX858 rejects {case}",
+          lambda: refuses(lambda: tool.imx858_select(image, variants, "uw")), True)
+check("IMX858 never infers a telephoto from the ultrawide alone",
+      lambda: refuses(lambda: tool.imx858_select(image, [rear1], "tele")), True)
+
+
+def zp_loads(shift, flag):
+    fields = (("ldrw", 0x480), ("ldrx", 0x488), ("ldrb", 0x4a8), ("ldrb", 0x4c8),
+              ("ldrx", 0x4b8), ("ldrx", 0x4c0), ("ldrx", 0x538))
+    return {("ldrb", 19, flag)} | {(op, 19, off + shift) for op, off in fields}
+
+
+tegu = zp_loads(0, 0x680)
+komodo = zp_loads(0x58, 0x6d0)
+check("9a PHY layout", lambda: tool.zp_fields(tegu), (0, 0x680))
+check("9 Pro XL PHY layout", lambda: tool.zp_fields(komodo), (0x58, 0x6d0))
+check("mixed PHY fields refused", lambda: refuses(lambda: tool.zp_fields(zp_loads(0x58, 0x680))), True)
+check("ambiguous PHY layout refused", lambda: refuses(lambda: tool.zp_fields(tegu | komodo)), True)
+check("cbz w1, +12", lambda: tool._zero_target(0x34000061, 100, 1), 112)
+check("tbz w1, #0, +8", lambda: tool._zero_target(0x36000041, 104, 1, True), 112)
+check("tbz w1, #0, -4", lambda: tool._zero_target(0x3607ffe1, 104, 1, True), 100)
+check("tbz only on C-PHY flag", lambda: tool._zero_target(0x36000041, 104, 1), None)
+check("tbz wrong bit", lambda: tool._zero_target(0x36080041, 104, 1, True), None)
+check("cbz wrong register", lambda: tool._zero_target(0x34000061, 100, 2), None)
+
+
+def transaction(shift, width=4, block=1):
+    # Stub the argument registers, including nonzero upper bits in x3.
+    phy = tool.ZumaproPhy.__new__(tool.ZumaproPhy)
+    phy.shift, phy.started, phy.dev, phy.entries = shift, True, 4096, []
+    entry = struct.pack("<IIQQ16x", 2, 1, 160, 7)
+    desc = struct.pack("<6Q", 0, width, 80, 9, 160, block)
+    args = [0, 1 if shift else 16, 32, 2**32 + 7]
+    uc = types.SimpleNamespace(reg_read=lambda reg: args[reg],
+                               mem_read=lambda a, n: {16: entry, 32: desc}[a][:n])
+    saved = tool.A
+    try:
+        tool.A = types.SimpleNamespace(**{f"UC_ARM64_REG_X{i}": i for i in range(4)})
+        phy._on_call(uc, 0, 4, None)
+        return tuple(phy.entries)
+    finally:
+        tool.A = saved
+
+
+check("9a transaction entry", lambda: transaction(0), ((160, 7),))
+check("9 Pro XL register descriptor", lambda: transaction(0x58), ((160, 7),))
+check("descriptor width checked", lambda: refuses(lambda: transaction(0x58, width=8)), True)
+check("descriptor block checked", lambda: refuses(lambda: transaction(0x58, block=2)), True)
+
+
+# The Pixel 9 Pro XL's main camera: a size listed again at a link rate the
+# output PLL doesn't give is left out, not fatal, and the full quad Bayer
+# array is written only on request. Synthetic 16-bit timing: 6400 x 4096
+# at 30 fps, a 983.04 MHz output PLL on three trios.
+def gnk_mode(size, tput=round(1966080000 * 3 * 16 / 70), fps=30):
+    w, h = size
+    addr = len(records)
+    rec = bytearray(1432)
+    struct.pack_into("<ffII", rec, 0, 10, fps, w, h)
+    struct.pack_into("<I4xI", rec, 0x150, 786432000, tput)
+    records.extend(rec)
+    regs = {0x034C: w, 0x034E: h, 0x0340: 4096, 0x0342: 6400,
+            0x030E: 1, 0x0310: 40, 0x0312: 1, 0x0900: 0x0122}
+    part = dict(tool.SAMSUNG_PARTS["s5kgnk"], rec=(1432, 0x150))
+    return tool.samsung_mode_info(image, [], addr, [(r, v, 0) for r, v in regs.items()], part)
+
+
+check("S5KGNK part: model, file, GRBG",
+      lambda: [tool.SAMSUNG_PARTS["s5kgnk"][k] for k in ("chip", "out", "bayer")],
+      [0x08EF, "s5kgnk-main.bin", 1])
+check("S5KGNK mode: size, rate and link from the record and the PLL",
+      lambda: [gnk_mode((4080, 3072))[k] for k in ("width", "height", "pixel_rate", "rate_hz")],
+      [4080, 3072, 786432000, 1966080000])
+check("S5KGNK mode at a link the PLL doesn't give is left out",
+      lambda: gnk_mode((4080, 3072), tput=round(1600000000 * 3 * 16 / 70)), None)
+check("S5KGNK frame rate 2 % off the record's is accepted",
+      lambda: gnk_mode((4080, 3072), fps=30.6) is not None, True)
+check("S5KGNK frame rate 5 % off the record's is refused",
+      lambda: refuses(lambda: gnk_mode((4080, 3072), fps=31.5)), True)
+check("another part still refuses a link the PLL doesn't give",
+      lambda: refuses(lambda: tool.samsung_mode_info(
+          image, [], 0, [(r, v, 0) for r, v in {
+              0x034C: 4032, 0x034E: 3024, 0x0340: 4096, 0x0342: 6400,
+              0x030E: 1, 0x0310: 33, 0x0312: 1}.items()],
+          dict(tool.SAMSUNG_PARTS["s5kgn8"], rec=(1432, 0x150), link_rec=0x158))), True)
+quad = [({"width": w, "height": h},) for w, h in
+        ((4080, 3072), (8160, 4576), (2032, 1536), (8160, 6144))]
+sizes = lambda modes: [(m[0]["width"], m[0]["height"]) for m in modes]
+check("quad Bayer modes are left out by default",
+      lambda: sizes(tool.samsung_quad_bayer(quad, 8000, False)),
+      [(4080, 3072), (2032, 1536)])
+check("--quad-bayer adds the full array alone, last",
+      lambda: sizes(tool.samsung_quad_bayer(quad, 8000, True)),
+      [(4080, 3072), (2032, 1536), (8160, 6144)])
+
 
 # These synthetic C-PHY operations have one lane. The renamed calls should
 # produce the same operations as the original layout, with no mixed layouts.

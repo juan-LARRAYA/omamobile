@@ -1,6 +1,6 @@
 Subject: [PATCH] linkd: an unfilled answers placeholder is no firstboot.conf
 
-Against derekross/omamobile-installer 53bd2f426455 (branch linkd-ffs, PR #15),
+Against omamobile/omamobile-installer 53bd2f426455 (branch linkd-ffs, PR #15),
 for omamobile's package omamobile-install-link until the daemon has it
 itself (docs/INSTALL-LINK-PLAN.md §19, "for the daemon to change").
 

@@ -34,7 +34,7 @@ def main():
         runtime = root / "runtime"
         runtime.mkdir(mode=0o700)
         test = root / "tst_pairable.qml"
-        test.write_text(template.replace("\n    @PANEL@\n", "\n" + source[start:end] + "\n"))
+        test.write_text(template.replace("\n    @PANEL@\n", "\n" + source[start:end].replace("Quickshell.execDetached(", "root.execDetached(") + "\n"))
         env = os.environ.copy()
         env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QT_QPA_PLATFORMTHEME="generic",
                    XDG_RUNTIME_DIR=str(runtime), QML_DISABLE_DISK_CACHE="1")

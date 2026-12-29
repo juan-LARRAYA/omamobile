@@ -334,9 +334,12 @@ grep -q 'SLEEP_POLICY=\${OMAMOBILE_MODEM_SLEEP_POLICY:-\$LIB/omamobile-modem-sle
 pol=lib/omamobile-modem-sleep-policy
 ! grep -q '^set -e' $pol || fail "the policy has no set -e: an error must fall through to keeping the inhibitor"
 mkdir -p "$m/m6"
+printf 'google,gs201\0' > "$m/m6/compatible"
 policy() { # policy MODE: the answer's exit code; its line in $m/m6/why
   OMAMOBILE_MODEM_SUSPEND_VERIFIED=$m/m6/verified OMAMOBILE_MODEM_SUSPEND_RUNBOOK=$m/m6/runbook \
   OMAMOBILE_MODEM_SUSPEND_ENABLE=$m/m6/enable OMAMOBILE_MODEM_SUSPEND_DISABLE=$m/m6/disable \
+  OMAMOBILE_MODEM_SYSFS=$m/m6/sys \
+  OMAMOBILE_MODEM_DT_COMPATIBLE=$m/m6/compatible \
   OMAMOBILE_MODEM_LINK_MODULE=$m/m6/link.ko bash $pol "$1" 2> "$m/m6/why"
 }
 new_kernel() { printf '\x7fELF\0\0016sleep refused before the freeze: link %%s, PHY %%s\n' > "$m/m6/link.ko"; }
@@ -357,6 +360,40 @@ rm "$m/m6/enable"; touch "$m/m6/runbook"; expect no "the runbook marker alone"
 touch "$m/m6/enable"; expect yes "the attended runbook's pair (#556's enable file beside the runbook marker)"
 reset_m6; new_kernel; touch "$m/m6/verified"; expect yes "the device's suspend-verified on a kernel with #232 (the 7 Pro's default)"
 grep -c "may sleep with the modem up" "$m/m6/why" >/dev/null || fail "the yes says so: $(cat "$m/m6/why")"
+printf 'google,lga\0google,lga-rango\0' > "$m/m6/compatible"
+expect no "Rango cannot use the GS201 module marker as a sleep guard"
+rm "$m/m6/verified"
+touch "$m/m6/enable" "$m/m6/runbook"
+expect no "Rango keeps the inhibitor even with the owner's opt-in"
+grep -q "Rango's Laguna" "$m/m6/why" || fail "the sleep policy identifies the actual Laguna backend"
+m6_dt=$m/m6/sys/firmware/devicetree/base/soc
+m6_driver=$m/m6/sys/bus/platform/drivers/google-lga-pcie
+m6_rc=$m/m6/sys/devices/c500000.pcie
+mkdir -p "$m6_dt/pcie@c500000" "$m6_dt/pcie@3c500000" "$m6_driver" "$m6_rc"
+ln -s "$m6_rc" "$m6_driver/c500000.pcie"
+ln -s "$m6_dt/pcie@3c500000" "$m6_rc/of_node"
+printf '1\n' > "$m6_rc/modem_sleep_guard"
+expect no "an active guard on the wrong Rango controller does not count"
+ln -sfn "$m6_dt/pcie@c500000" "$m6_rc/of_node"
+expect yes "Rango uses the active Laguna guard with an attended opt-in"
+mkdir -p "$m/m6/failbin"
+for path in "$m6_dt/pcie@c500000" "$m6_driver/c500000.pcie/of_node"; do
+  # the right answer, but a failed read
+  printf '#!/bin/sh\n/usr/bin/readlink "$@" || exit\n[ "$2" != "%s" ] || exit 2\n' "$path" > "$m/m6/failbin/readlink"
+  chmod +x "$m/m6/failbin/readlink"
+  PATH=$m/m6/failbin:$PATH expect no "Rango refuses when reading a device-tree node fails"
+done
+expect yes "Rango accepts the same nodes when they can be read"
+printf '0\n' > "$m6_rc/modem_sleep_guard"
+expect no "Rango refuses a guard without an active value"
+printf '1\n' > "$m6_rc/modem_sleep_guard"
+touch "$m/m6/disable"
+expect no "the owner opt-out also wins over an active Laguna guard"
+rm "$m/m6/disable"
+mv "$m/m6/compatible" "$m/m6/rango-compatible"
+expect no "the sleep policy refuses when it cannot read the device-tree identity"
+printf 'google,gs201\0' > "$m/m6/compatible"
+reset_m6; new_kernel; touch "$m/m6/verified"
 sym_kernel; expect yes "a kernel module with the notifier's symbol only"
 old_kernel; expect no "the device's suspend-verified on a kernel without #232's early refusal"
 grep -c "lacks the modem link's early sleep refusal" "$m/m6/why" >/dev/null || fail "the old kernel is named as the reason: $(cat "$m/m6/why")"
@@ -371,6 +408,7 @@ reset_m6; touch "$m/m6/verified"
 if command -v zstd >/dev/null; then
   printf '\x7fELF\0\0016sleep refused before the freeze\n' | zstd -q -o "$m/m6/link.ko.zst"
   OMAMOBILE_MODEM_SUSPEND_VERIFIED=$m/m6/verified OMAMOBILE_MODEM_SUSPEND_DISABLE=$m/m6/disable \
+    OMAMOBILE_MODEM_DT_COMPATIBLE=$m/m6/compatible \
     OMAMOBILE_MODEM_LINK_MODULE=$m/m6/link.ko.zst bash $pol check 2>/dev/null || fail "a zstd-compressed module with #232 is read"
   rm -f "$m/m6/link.ko.zst"
 fi
@@ -379,6 +417,7 @@ fi
 # phone finds the real one) means no.
 mkdir -p "$m/m6/bin"; printf '#!/bin/sh\nexit 1\n' > "$m/m6/bin/modinfo"; chmod +x "$m/m6/bin/modinfo"
 PATH=$m/m6/bin:$PATH OMAMOBILE_MODEM_SUSPEND_VERIFIED=$m/m6/verified OMAMOBILE_MODEM_SUSPEND_DISABLE=$m/m6/disable \
+  OMAMOBILE_MODEM_DT_COMPATIBLE=$m/m6/compatible \
   OMAMOBILE_MODEM_LINK_MODULE= bash $pol inhibit 2>/dev/null || fail "no link module found by modinfo: the inhibitor holds"
 rc=0; bash $pol bogus 2>/dev/null || rc=$?; [[ $rc == 2 ]] || fail "an unknown mode is a usage error"
 reset_m6
@@ -386,7 +425,7 @@ pass "the sleep policy: the device's declaration, no owner's opt-out and a kerne
 # The bring-up latch: refused until --retry (a hang in the bring-up never repeats on its own).
 printf '%s boot %s\n' 2026-01-01T00:00:00+00:00 00000000-0000-0000-0000-000000000000 > "$m/latch"
 out=$(start) && fail "a bring-up latch is refused"
-[[ $out == *"never reached ONLINE"* ]] || fail "the latch refusal names the latch: $out"
+[[ $out == *"never reached ONLINE"* && $out == *"until you rm $m/latch and reboot"* ]] || fail "the latch refusal names the latch and how to clear it: $out"
 [[ -e $m/latch && $(cat "$m/run/refused") == "Off: last bring-up hung" ]] || fail "the latch stays, with its reason for the tile"
 out=$(start) && fail "the latch refuses the boot after too"
 rm -f "$m/latch"
@@ -437,7 +476,7 @@ grep -c "0000-000000000000" "$m"/up.refused-* >/dev/null || fail "the kept copy 
 # over: the next stale marker is again refused once.
 stale
 out=$(start) && fail "the second unclean boot in a row is refused"
-[[ $out == *"ended without a clean stop"* && $out == *"no clean stop since the last refusal"* && $out == *"--retry"* ]] ||
+[[ $out == *"ended without a clean stop"* && $out == *"no clean stop since the last refusal"* && $out == *"until you rm $m/up $m/up.refused-* and reboot"* ]] ||
   fail "the second refusal says the retry is used up and how to clear it: $out"
 [[ -e $m/up && $(ls "$m"/up.refused-* | wc -l) -eq 1 ]] || fail "the second refusal keeps the marker and makes no second copy: $(ls "$m")"
 [[ $(cat "$m/run/refused") == "Off after a hang or reset (held)" ]] || fail "the held reason for the tile: $(cat "$m/run/refused")"
@@ -485,7 +524,7 @@ rm -f "$m"/up.refused-*
 # boot refuses until --retry.
 stale; : > "$m/hold"
 out=$(start) && fail "with the hold flag a modem-up marker is refused"
-[[ $out == *"ended without a clean stop"* && $out == *"stays off until omamobile-modem-start --retry"* ]] || fail "the hold refusal says how to clear it: $out"
+[[ $out == *"ended without a clean stop"* && $out == *"stays off until you rm $m/up and reboot"* ]] || fail "the hold refusal says how to clear it: $out"
 [[ -e $m/up && -z $(ls "$m"/up.refused-* 2>/dev/null) ]] || fail "the hold flag keeps the marker in place"
 out=$(start) && fail "with the hold flag the next boot refuses too"
 [[ $(cat "$m/run/refused") == "Off after a hang or reset (held)" ]] || fail "the held reason for the tile: $(cat "$m/run/refused")"
@@ -500,6 +539,26 @@ printf '%s boot %s\n' "$(date -Is)" "$(cat /proc/sys/kernel/random/boot_id)" > "
 out=$(SERVICE_RESULT=success bash $s --stopped 2>&1) || fail "--stopped exits 0"
 [[ ! -e $m/up && ! -e $m/up.refused-x && $out == *"modem stopped (success)"* ]] || fail "this boot's modem-up marker and the copies are removed by a clean stop: $out"
 bash $s --stopped >/dev/null 2>&1 || fail "--stopped with no marker exits 0"
+# A stop in the middle of a bring-up (a restart in a boot's first seconds):
+# the start-up marker goes, but only this boot's, only after a stop that
+# systemd calls a success, and not once cbd has given up (modem_mark_failed).
+fresh() { printf '%s boot %s\n' "$(date -Is)" "$(cat /proc/sys/kernel/random/boot_id)" > "$m/latch"; }
+mark_failed() { env OMAMOBILE_MODEM_MARK="$m/latch" OMAMOBILE_MODEM_RUN="$m/run" INVOCATION_ID="$1" bash -c '
+  eval "$(sed -n "/^modem_mark_failed() {$/,/^}$/p" profiles/modem.conf)"; modem_mark_failed'; }
+fresh; out=$(SERVICE_RESULT=success bash $s --stopped 2>&1) || fail "--stopped exits 0 during a bring-up"
+[[ ! -e $m/latch && $out == *"stopped cleanly during the bring-up"* ]] || fail "a clean stop before ONLINE removes this boot's start-up marker: $out"
+for res in exit-code timeout watchdog ''; do
+  fresh; SERVICE_RESULT=$res bash $s --stopped >/dev/null 2>&1; [[ -e $m/latch ]] || fail "a stop that ended in '$res' keeps the start-up marker"
+done
+printf '%s boot %s\n' 2026-01-01T00:00:00+00:00 00000000-0000-0000-0000-000000000000 > "$m/latch"
+SERVICE_RESULT=success bash $s --stopped >/dev/null 2>&1; [[ -e $m/latch ]] || fail "another boot's start-up marker is kept by --stopped"
+fresh; mark_failed aaaa; SERVICE_RESULT=success bash $s --stopped >/dev/null 2>&1
+[[ $(cat "$m/latch") == *"boot $(cat /proc/sys/kernel/random/boot_id) not ONLINE" ]] || fail "a bring-up that failed keeps its marker across a clean stop"
+out=$(start) && fail "and the next boot still refuses"
+fresh; : > "$m/run/intent-aaaa"; mark_failed aaaa; SERVICE_RESULT=success bash $s --stopped >/dev/null 2>&1
+[[ ! -e $m/latch ]] || fail "a cbd ended by the stop itself is no failed bring-up: $(cat "$m/latch")"
+rm -f "$m/run/intent-aaaa"
+grep -A5 'Left as it is for diagnosis' profiles/modem.conf | grep -c '^    modem_mark_failed$' >/dev/null || fail "profile_start marks a bring-up that never reached ONLINE"
 # --retry clears both markers and the refused copies, then goes on to start
 # (here: to the test stop point, past both marker checks, the hold flag
 # notwithstanding).

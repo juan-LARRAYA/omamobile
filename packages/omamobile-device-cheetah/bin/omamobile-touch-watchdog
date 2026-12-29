@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# omamobile-touch-watchdog: auto-recover a wedged Synaptics TouchComm controller.
+#
+# A replacement panel's synaptics-tcm SPI touch controller can intermittently
+# lose frame-sync. The kernel log then fills with:
+#     synaptics-tcm spi0.0: unexpected status 0x01
+#     synaptics-tcm spi0.0: bad continued read header a5 11
+# and touch stops reporting. The driver has no in-driver recovery for this (the
+# misframed-report recovery is not merged), so the fix is an unbind/bind of the
+# SPI device, which pulses the reset line and re-IDENTIFYs the controller,
+# restoring touch in ~2s. This continuous watchdog catches a wedge that happens
+# at any time, including mid-use.
+#
+# Opt-in: the unit runs only if /etc/omamobile/touch-watchdog-enable exists. It
+# needs the kernel fix that stops the IRQ thread before unbind frees its data
+# (linux-omamobile#359); without it an unbind during broken reports can oops.
+#
+# Recovery is deliberately robust: a single bind can fail with EINVAL when the
+# controller is momentarily too stuck to re-IDENTIFY, which (if we gave up) would
+# leave the driver UNBOUND = permanently dead touch, and an unbound driver emits
+# no further errors so error-detection alone would never retry. Therefore:
+#   * recovery RETRIES the bind (each attempt is a fresh reset pulse) until the
+#     input node actually reappears -- success is judged by the node, not the
+#     bind write's return;
+#   * a periodic health check rebinds whenever the device is found unbound, even
+#     with no fresh log errors -- but only once the controller has been seen
+#     working (bound, with its input node) in this run, so a phone whose touch
+#     driver never probes is left alone rather than reset forever;
+#   * consecutive failed passes back off (5s..60s) so a permanently dead
+#     controller can't spin the CPU, but recovery never permanently gives up.
+#
+# Env: OMW_THRESHOLD (default 4 errors), OMW_WINDOW (s, default 5),
+#      OMW_COOLDOWN (s, default 20), OMW_ATTEMPTS (binds per pass, default 8),
+#      OMW_DRYRUN=1 (log instead of acting), OMW_DEBUG=1.
+import os, sys, re, time, errno, select
+from collections import deque
+
+DRIVER   = '/sys/bus/spi/drivers/synaptics-tcm'
+DEV      = 'spi0.0'
+DEVPATH  = '/sys/bus/spi/devices/' + DEV
+UNBIND   = os.path.join(DRIVER, 'unbind')
+BIND     = os.path.join(DRIVER, 'bind')
+KMSG     = '/dev/kmsg'
+
+THRESHOLD = int(os.environ.get('OMW_THRESHOLD', '4'))
+WINDOW    = float(os.environ.get('OMW_WINDOW', '5'))
+COOLDOWN  = float(os.environ.get('OMW_COOLDOWN', '20'))
+ATTEMPTS  = int(os.environ.get('OMW_ATTEMPTS', '8'))
+DRYRUN    = os.environ.get('OMW_DRYRUN') == '1'
+DEBUG     = os.environ.get('OMW_DEBUG') == '1'
+
+# Clear wedge signatures. "Out-of-sync continued read" is deliberately excluded:
+# the driver emits it during a normal reset handshake, so it must not trigger us.
+TRIGGER = re.compile(rb'synaptics-tcm\b.*(bad continued read header|unexpected status)')
+
+def log(*a): print('[omw]', *a, file=sys.stderr, flush=True)
+def dbg(*a):
+    if DEBUG: log(*a)
+
+def is_bound():
+    return os.path.islink(os.path.join(DEVPATH, 'driver'))
+
+def input_node_present():
+    try:
+        return bool(os.listdir(os.path.join(DEVPATH, 'input')))
+    except OSError:
+        return False
+
+def _write(path, val):
+    with open(path, 'w') as f:
+        f.write(val)
+
+def _unbind():
+    try:
+        _write(UNBIND, DEV)
+    except OSError as e:
+        dbg('unbind:', e)
+    for _ in range(30):                 # wait up to ~3s for unbind to settle
+        if not is_bound():
+            return
+        time.sleep(0.1)
+
+def recover():
+    """Keep resetting until the touch input node reappears. Returns True on success.
+
+    Bounded to ATTEMPTS bind tries (~20s); the caller re-invokes with backoff if
+    this pass fails, so recovery is persistent without being a tight loop."""
+    if DRYRUN:
+        log('DRYRUN: would recover', DEV)
+        return True
+    for attempt in range(1, ATTEMPTS + 1):
+        if input_node_present():
+            return True
+        if is_bound():                  # bound-but-broken: drop it before re-binding
+            _unbind()
+            time.sleep(1.0)
+        try:
+            _write(BIND, DEV)           # triggers probe -> reset pulse -> IDENTIFY
+        except OSError as e:
+            dbg(f'bind attempt {attempt}: {e}')
+        time.sleep(1.5)
+        if input_node_present():
+            log(f'recovered on attempt {attempt}')
+            return True
+        dbg(f'attempt {attempt}/{ATTEMPTS}: node still absent')
+    log(f'recovery pass exhausted ({ATTEMPTS} attempts); will back off and retry')
+    return False
+
+def open_kmsg_at_end():
+    fd = os.open(KMSG, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        os.lseek(fd, 0, os.SEEK_END)    # skip existing ring-buffer contents
+    except OSError:
+        pass
+    return fd
+
+def main():
+    if not os.path.isdir(DRIVER):
+        log('WARNING: driver path missing:', DRIVER)
+    fd = open_kmsg_at_end()
+    poller = select.poll(); poller.register(fd, select.POLLIN)
+    errs = deque()
+    cooldown_until = 0.0
+    next_recover_ok = 0.0
+    fail_streak = 0
+    next_health = 0.0
+    seen_working = False        # arms the unbound check (see header)
+    log(f'watchdog up ({"DRYRUN" if DRYRUN else "active"}); '
+        f'threshold={THRESHOLD}/{WINDOW}s cooldown={COOLDOWN}s attempts={ATTEMPTS}')
+
+    while True:
+        try:
+            poller.poll(1000)
+            need_recover = False
+            reason = ''
+            try:
+                data = os.read(fd, 65536)
+            except OSError as e:
+                if e.errno == errno.EAGAIN:
+                    data = b''
+                elif e.errno == errno.EPIPE:               # ring overran us
+                    dbg('kmsg overrun, reopening')
+                    os.close(fd); fd = open_kmsg_at_end()
+                    poller = select.poll(); poller.register(fd, select.POLLIN)
+                    data = b''
+                else:
+                    raise
+            now = time.monotonic()
+            for line in data.split(b'\n'):
+                if not TRIGGER.search(line):
+                    continue
+                if now < cooldown_until:
+                    continue
+                errs.append(now)
+                while errs and now - errs[0] > WINDOW:
+                    errs.popleft()
+                dbg(f'trigger ({len(errs)}/{THRESHOLD})')
+                if len(errs) >= THRESHOLD:
+                    need_recover = True
+                    reason = f'{len(errs)} framing errors in {WINDOW}s'
+
+            if now >= next_health:
+                next_health = now + 2.0
+                if is_bound() and input_node_present():
+                    seen_working = True
+                if (seen_working and not need_recover and not is_bound()
+                        and now >= cooldown_until):
+                    need_recover = True
+                    reason = 'driver found unbound'
+
+            if need_recover and now >= next_recover_ok:
+                log(f'WEDGE ({reason}) -> recovering')
+                ok = recover()
+                fd_reopen = open_kmsg_at_end()                 # drop handshake noise
+                os.close(fd); fd = fd_reopen
+                poller = select.poll(); poller.register(fd, select.POLLIN)
+                errs.clear()
+                now2 = time.monotonic()
+                cooldown_until = now2 + COOLDOWN
+                if ok:
+                    fail_streak = 0
+                    next_recover_ok = 0.0
+                else:
+                    fail_streak += 1
+                    backoff = min(60.0, 5.0 * fail_streak)
+                    next_recover_ok = now2 + backoff
+                    log(f'recovery failed (streak {fail_streak}); next attempt in {backoff:.0f}s')
+        except KeyboardInterrupt:
+            break
+    os.close(fd)
+
+if __name__ == '__main__':
+    main()

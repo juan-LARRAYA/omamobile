@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: MIT
+# D1 RAM fixture. The ramdisk prepares the only device nodes and backing mounts.
+# D1 second-stage init overlays /apex and /linkerconfig with tmpfs before
+# parsing this file. Bind the pre-labeled, read-only RAM views back over them.
+
+on early-init
+    setrlimit nice 40 40
+    setrlimit nofile 32768 524288
+    restorecon_recursive /dev
+    mount none /system/etc/grizzly-composer/apex-root /apex bind
+    mount none /mnt/grizzly-composer/apex/com.android.runtime /apex/com.android.runtime bind
+    mount none /mnt/grizzly-composer/apex/com.android.i18n /apex/com.android.i18n bind
+    mount none /system/etc/grizzly-composer/linkerconfig-root /linkerconfig bind
+
+on late-init
+    mkdir /data/misc 01771 system misc
+    mkdir /data/misc/bootanim 0755 system system
+    mkdir /data/misc/surfaceflinger 0700 system system
+    mkdir /data/renderbuffers 0700 system system
+    mkdir /data/vendor 0771 root root
+    mkdir /data/vendor/log 0771 root root
+    mkdir /data/vendor/log/hwc 0770 system graphics
+    restorecon_recursive /data /metadata
+    start logd
+    start servicemanager
+    wait_for_prop servicemanager.ready true
+    start pixel.graphics.allocator-aidl
+    start vendor.hwcomposer-3
+    start surfaceflinger
+    start bootanim
+
+service logd /system/bin/logd
+    socket logd stream 0666 logd logd
+    socket logdr seqpacket 0666 logd logd
+    socket logdw dgram+passcred 0222 logd logd
+    file /proc/kmsg r
+    file /dev/kmsg w
+    user logd
+    group logd system package_info readproc
+    capabilities SYSLOG AUDIT_CONTROL
+    priority 10
+    disabled
+    oneshot
+
+service servicemanager /system/bin/servicemanager
+    user system
+    group system readproc
+    file /dev/kmsg w
+    disabled
+    oneshot
+
+service pixel.graphics.allocator-aidl /vendor/bin/hw/pixel.gralloc.allocator-service
+    user system
+    group graphics drmrpc
+    capabilities SYS_NICE
+    disabled
+    oneshot
+
+service vendor.hwcomposer-3 /vendor/bin/hw/android.hardware.composer.drm-hwc3-service
+    user system
+    group graphics drmrpc
+    capabilities SYS_NICE
+    disabled
+    oneshot
+
+service surfaceflinger /system/bin/surfaceflinger
+    user system
+    group graphics drmrpc readproc
+    capabilities SYS_NICE
+    disabled
+    oneshot
+
+service bootanim /system/bin/bootanimation
+    user graphics
+    group graphics audio
+    ioprio rt 0
+    disabled
+    oneshot

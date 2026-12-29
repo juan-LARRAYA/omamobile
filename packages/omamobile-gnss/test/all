@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Static checks for omamobile-gnss: syntax, the staged layout, the units, and
+# Checks for omamobile-gnss: syntax, the NMEA bridge, the staged layout, the units, and
 # that the prebuilt bionic libraries are the aarch64 ELF files they claim to be.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -10,6 +10,9 @@ for f in bin/omamobile-gnss lib/omamobile-vendor-chroot lib/omamobile-gnss-start
   bash -n "$f" || fail "syntax: $f"
 done
 python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' lib/omamobile-gnss-nmea || fail "python: omamobile-gnss-nmea"
+python3 test/nmea.py || fail "the bridge and its clients (test/nmea.py)"
+echo "ok - the bridge notices that its last client left, also when the engine is silent"
+bash test/hosts.sh || fail "vendor chroot host lookups"
 bash test/install-hook.sh || fail "the upgrade hook and the Location switch"
 # The Pixel 9a's path: gnss-slsi from the start script, its FIFO in the bridge and the units.
 grep -c 'gnss-slsi start' lib/omamobile-gnss-start >/dev/null || fail "the 9a starts gnss-slsi"
@@ -35,7 +38,9 @@ run_start() { # $1 dt dir, $2 fake unix table
         -e "s|/proc/net/unix|'"$2"'|" \
         -e "s|/run/omamobile-gnss/session|'"$tmp"'/run/omamobile-gnss/session|" \
         -e "s|/run/omamobile-gnss/stop-request|'"$tmp"'/run/omamobile-gnss/stop-request|" \
-        -e "s|/sys/firmware/devicetree/base/soc@0/usi@109400c0/spi@10940000/status|'"$tmp"'/no-spi5|" \
+        -e "s|/sys/firmware/devicetree/base/soc@0|'"$tmp"'/soc|" \
+        -e "s|/dev/ttyBCM|'"$tmp"'/ttyBCM|g; s|seq 1 50|seq 1 1|" \
+        -e "s|^modprobe |'"$tmp"'/stub modprobe |" \
         -e "s|/usr/lib/omamobile-vendor/omamobile-vendor-chroot|'"$tmp"'/stub|" lib/omamobile-gnss-start > '"$tmp"'/start
     bash '"$tmp"'/start "$@"' _ "${3:-}" 2>/dev/null
 }
@@ -98,6 +103,35 @@ grep -c 'gnss-slsi start' "$tmp/log" >/dev/null && fail "9a branch: a start with
 run_start "$tmp/dt" "$tmp/unix"
 grep -c 'gnss-slsi' "$tmp/log" >/dev/null && fail "7 Pro branch: must not touch gnss-slsi"
 [[ ! -e "$tmp/var/lib/omamobile/gnss-bringup-started" ]] || fail "7 Pro branch: no SPI5 node here, so no marker"
+# Which device trees load the BCM4775x driver. There is no /dev/ttyBCM here,
+# so a start that goes ahead ends there: exit 1, with the marker left.
+gate() { # $1 load or skip, then the nodes: NODE (okay), NODE=STATUS, NODE= (no status)
+  local want=$1 rc=0 n; shift
+  rm -rf "$tmp/soc" "$tmp/var/lib/omamobile"; : > "$tmp/log"
+  for n in "$@"; do
+    [[ $n == *=* ]] || n+==okay
+    mkdir -p "$tmp/soc/${n%=*}"
+    [[ -z ${n##*=} ]] || printf '%s\0' "${n##*=}" > "$tmp/soc/${n%=*}/status"
+  done
+  run_start "$tmp/dt" "$tmp/no-unix" || rc=$?
+  if [[ $want == load ]]; then
+    [[ $rc == 1 && -e $tmp/var/lib/omamobile/gnss-bringup-started ]] &&
+      grep -cx 'chroot modprobe bcm4775x-gnss' "$tmp/log" >/dev/null || fail "gate: [$*] must load the driver (exit $rc)"
+  else
+    [[ $rc == 0 && ! -s $tmp/log && ! -e $tmp/var/lib/omamobile/gnss-bringup-started ]] || fail "gate: [$*] must do nothing (exit $rc)"
+  fi
+}
+spi5=usi@109400c0/spi@10940000 spi21=usi@111e00c0/spi@111e0000
+gate load "$spi5"
+printf 'google,zuma-husky\0google,zuma\0' > "$tmp/dt/compatible"
+gate skip
+gate skip "$spi21"
+gate skip "$spi21=disabled" "$spi21/gnss@0=disabled"
+gate skip "$spi21" "$spi21/gnss@0=disabled"
+gate skip "$spi21=disabled" "$spi21/gnss@0="
+gate load "$spi21" "$spi21/gnss@0"
+gate load "$spi21" "$spi21/gnss@0="
+echo "ok - the driver loads with the 7 Pro's or the 8 Pro's receiver enabled, and with nothing less"
 rm -rf "$tmp"
 echo "ok - the 9a's marker survives failed stops and clears only after a clean stop"
 grep -c 'OMAMOBILE_GNSS_NMEA_OUT=fifo' lib/omamobile-gnss-start >/dev/null || fail "the 9a's NMEA goes to the FIFO"

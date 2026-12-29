@@ -24,6 +24,8 @@ mkdir -p "$t/omarchy/bin" "$t/fake" "$t/home" "$t/env.d" "$t/empty.d"
 cp "$src/bin/omarchy-launch-shell" "$t/omarchy/bin/"
 (cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <patches/0034-launch-shell-a-device-environment-for-the-shell.patch \
   || fail "0034 applies to the real omarchy-launch-shell"
+(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <patches/0045-launch-shell-software-wayland-frame-callback-timeout.patch \
+  || fail "0045 applies to the real omarchy-launch-shell"
 launch=$t/omarchy/bin/omarchy-launch-shell
 
 # systemd-cat runs what follows its "--"; quickshell records its arguments
@@ -82,3 +84,33 @@ rm -f "$t/out."*
 run "$t/missing.d"
 [[ -s $t/out.env ]] || fail "a missing directory still starts the shell"
 pass "without a device file the shell starts as before (0034)"
+
+# 0045: QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=5000 when QT_QUICK_BACKEND=software
+rm -f "$t/out."*
+(export QT_QUICK_BACKEND=software; unset QT_WAYLAND_FRAME_CALLBACK_TIMEOUT; run "$t/empty.d")
+grep -qx 'QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=5000' "$t/out.env" \
+  || fail "0045 sets QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=5000 under software backend"
+
+rm -f "$t/out."*
+(unset QT_QUICK_BACKEND QT_WAYLAND_FRAME_CALLBACK_TIMEOUT; run "$t/empty.d")
+grep -q '^QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=' "$t/out.env" \
+  && fail "0045 leaves GPU/default sessions untouched"
+
+rm -f "$t/out."*
+(export QT_QUICK_BACKEND=software QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=2000; run "$t/empty.d")
+grep -qx 'QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=2000' "$t/out.env" \
+  || fail "0045 preserves explicit environment QT_WAYLAND_FRAME_CALLBACK_TIMEOUT"
+
+mkdir -p "$t/soft.d"
+printf 'QT_QUICK_BACKEND=software\n' >"$t/soft.d/10-soft.conf"
+rm -f "$t/out."*
+(unset QT_QUICK_BACKEND QT_WAYLAND_FRAME_CALLBACK_TIMEOUT; run "$t/soft.d")
+grep -qx 'QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=5000' "$t/out.env" \
+  || fail "0045 detects QT_QUICK_BACKEND=software from shell-env.d"
+
+printf 'QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=1500\n' >"$t/soft.d/20-override.conf"
+rm -f "$t/out."*
+(unset QT_QUICK_BACKEND QT_WAYLAND_FRAME_CALLBACK_TIMEOUT; run "$t/soft.d")
+grep -qx 'QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=1500' "$t/out.env" \
+  || fail "0045 preserves explicit shell-env.d override"
+pass "0045 sets software Wayland frame callback timeout cleanly and safely"

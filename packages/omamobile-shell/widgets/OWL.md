@@ -542,7 +542,7 @@ and the message goes to `.errors/`.
 
 ## Omamobile's notes
 
-Omamobile runs OWL widgets with its own runtime (`/usr/share/omamobile/shell/plugins/omamobile.home/owl/`), held to the reference runtime by a conformance suite. Where the guide is silent, the decisions are in [SPEC-NOTES.md](https://github.com/derekross/omamobile/blob/main/packages/omamobile-shell/plugins/omamobile.home/owl/SPEC-NOTES.md) (installed as `/usr/share/omamobile/shell/plugins/omamobile.home/owl/SPEC-NOTES.md`). Where this phone differs from the guide:
+Omamobile runs OWL widgets with its own runtime (`/usr/share/omamobile/shell/plugins/omamobile.home/owl/`), held to the reference runtime by a conformance suite. Where the guide is silent, the decisions are in [SPEC-NOTES.md](https://github.com/omamobile/omamobile/blob/main/packages/omamobile-shell/plugins/omamobile.home/owl/SPEC-NOTES.md) (installed as `/usr/share/omamobile/shell/plugins/omamobile.home/owl/SPEC-NOTES.md`). Where this phone differs from the guide:
 
 - **Where widgets live.** One folder per widget, `~/.config/omamobile/widgets/<author>.<name>/widget.owl`, not `NN-name.owl` files; `page:` and `order:` are ignored (the home screen places widgets). There is no `owl-check` or `owl-send` yet; `omarchy-shell shell call omamobile.home owlStatus <id>` reports whether a widget compiles, its problems, its commands and its approval.
 - **Approval.** Nothing runs until the user approves the widget's exact list of commands, web addresses and files (and, separately, the internet, vibration and the torch). A widget that changes that list asks again.

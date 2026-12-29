@@ -6,7 +6,7 @@
 # (docs/TELEPHONY-APPS-PLAN.md T6/T7). It rings for calls, writes the call
 # log, stores incoming SMS and raises notifications, and serves
 # org.omamobile.Phone1 and org.omamobile.Messages1. From the omatel
-# repository (github.com/derekross/omatel, GPL-3.0-or-later), which also
+# repository (github.com/omamobile/omatel, GPL-3.0-or-later), which also
 # holds the crates the apps share; the apps have repositories of their own
 # since 0.2.0. Not in omamobile-apps' defaults yet.
 #
@@ -19,7 +19,7 @@ pkgver=0.2.4
 pkgrel=2
 pkgdesc="Phone and Messages background service: rings, call log, SMS storage, notifications"
 arch=(aarch64)
-url="https://github.com/derekross/omatel"
+url="https://github.com/omamobile/omatel"
 license=('GPL-3.0-or-later' 'MIT')
 # feedbackd rings and vibrates (the sound theme's phone-incoming-call, the
 # vibration motor through the device package's udev rule): calls ring by
@@ -35,7 +35,7 @@ makedepends=(cargo pkgconf sqlite)
 checkdepends=(dbus)
 install=omatel-agent.install
 options=('!debug' '!lto')
-source=("omatel-$pkgver.tar.gz::https://github.com/derekross/omatel/archive/refs/tags/v$pkgver.tar.gz")
+source=("omatel-$pkgver.tar.gz::https://github.com/omamobile/omatel/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('e02986f33b70e89accb67bf62c4d4e1b695b2d12acc801008db80c1bf6242670')
 
 prepare() {

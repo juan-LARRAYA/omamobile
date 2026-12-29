@@ -1,0 +1,964 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+
+pkg_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+script=$pkg_dir/bin/laguna-graphics-start
+uwsm_env=$pkg_dir/uwsm/env.d/20-omamobile-laguna-graphics
+
+bash -n "$script"
+bash -n "$pkg_dir/build"
+bash -n "$pkg_dir/install"
+sh -n "$uwsm_env"
+! grep -q '\.\./\.\.' "$pkg_dir/build" "$pkg_dir/install"
+python3 -B -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"), filename=sys.argv[1])' "$pkg_dir/bin/rango-lid-state"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+mkdir -p "$tmp/dev/dri" "$tmp/sys/class/drm/card0-DSI-1" "$tmp/sys/class/drm/card0-DSI-2" \
+  "$tmp/sys/class/drm/renderD128/device" "$tmp/drivers/powervr" \
+  "$tmp/usr/lib/dri" "$tmp/icd/lib" "$tmp/libdir" "$tmp/runtime" "$tmp/bin"
+
+: > "$tmp/dev/dri/card0"
+: > "$tmp/dev/dri/renderD128"
+: > "$tmp/sys/class/drm/card0-DSI-1/status"
+: > "$tmp/sys/class/drm/card0-DSI-2/status"
+ln -s "$tmp/drivers/powervr" "$tmp/sys/class/drm/renderD128/device/driver"
+: > "$tmp/usr/lib/dri/zink_dri.so"
+
+# Write valid 64-byte ELF64 ET_DYN shared-object headers for positive fixtures,
+# plus invalid 4-byte/ET_EXEC/0-byte/dir stubs for negative validation tests.
+write_elf_stub() {
+  local dest=$1 etype=$2
+  python3 - "$dest" "$etype" <<'PY'
+import struct, sys
+dest, etype = sys.argv[1], int(sys.argv[2])
+hdr = bytearray(64)
+hdr[0:4] = b"\x7fELF"
+hdr[4] = 2  # ELFCLASS64
+hdr[5] = 1  # ELFDATA2LSB
+hdr[6] = 1  # EV_CURRENT
+struct.pack_into("<H", hdr, 16, etype)
+with open(dest, "wb") as fh:
+    fh.write(hdr)
+PY
+}
+write_elf_stub "$tmp/icd/libvulkan_powervr_mesa.so" 3
+write_elf_stub "$tmp/icd/lib/libvulkan_rel.so" 3
+write_elf_stub "$tmp/libdir/libvulkan_bare.so" 3
+write_elf_stub "$tmp/icd/not_shared.so" 2
+printf '\177ELF' > "$tmp/icd/trunc4.so"
+: > "$tmp/icd/empty.so"
+mkdir -p "$tmp/icd/dir_as_lib.so"
+
+cat > "$tmp/icd/good.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/libvulkan_powervr_mesa.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/multiline-rel.json" <<'EOF'
+{
+  "file_format_version": "1.0.1",
+  "ICD": {
+    "library_path":
+      "./lib/libvulkan_rel.so",
+    "api_version": "1.4.368"
+  }
+}
+EOF
+cat > "$tmp/icd/bare-name.json" <<'EOF'
+{"file_format_version":"1.0.1","ICD":{"library_path":"libvulkan_bare.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/missing-lib.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/does-not-exist.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/empty-lib.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/empty.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/trunc4-lib.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/trunc4.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/exec-lib.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/not_shared.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/dir-lib.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/dir_as_lib.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/malformed.json" <<EOF
+{"ICD":{"library_path":"$tmp/icd/libvulkan_powervr_mesa.so" BROKEN
+EOF
+cat > "$tmp/icd/nan.json" <<EOF
+{"file_format_version":"1.0.1","extra":NaN,"ICD":{"library_path":"$tmp/icd/libvulkan_powervr_mesa.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/missing-versions.json" <<EOF
+{"ICD":{"library_path":"$tmp/icd/libvulkan_powervr_mesa.so"}}
+EOF
+cat > "$tmp/icd/outside-icd.json" <<EOF
+{"file_format_version":"1.0.1","library_path":"$tmp/icd/libvulkan_powervr_mesa.so","ICD":{}}
+EOF
+
+# Mock systemctl that maintains a real persistent user-env state file and models
+# dbus-broker.service active vs inactive so tests verify BOTH backends.
+cat > "$tmp/bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+state=${MOCK_SYSTEMD_ENV_FILE:?}
+[[ ${1:-} == --user ]] || exit 1
+shift
+cmd=${1:-}
+shift
+if [[ $cmd == is-active ]]; then
+  case "${MOCK_DBUS_BROKER:-1}" in
+    1) echo active; exit 0 ;;
+    0) echo inactive; exit 3 ;;
+    *) exit 1 ;;
+  esac
+fi
+[[ -n ${MOCK_SYSTEMD_FAIL:-} ]] && exit 1
+touch "$state"
+case "$cmd" in
+  unset-environment)
+    for key in "$@"; do
+      python3 - "$state" "$key" <<'PY'
+import sys
+p, k = sys.argv[1], sys.argv[2]
+lines = [l for l in open(p) if not l.startswith(k + "=")]
+open(p, "w").writelines(lines)
+PY
+    done
+    ;;
+  import-environment)
+    for key in "$@"; do
+      val=${!key-}
+      python3 - "$state" "$key" "$val" <<'PY'
+import sys
+p, k, v = sys.argv[1], sys.argv[2], sys.argv[3]
+lines = [l for l in open(p) if not l.startswith(k + "=")]
+lines.append(f"{k}={v}\n")
+open(p, "w").writelines(sorted(lines))
+PY
+    done
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+EOF
+chmod +x "$tmp/bin/systemctl"
+
+cat > "$tmp/bin/dbus-update-activation-environment" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+state=${MOCK_DBUS_ENV_FILE:?}
+touch "$state"
+for kv in "$@"; do
+  key=${kv%%=*}
+  val=${kv#*=}
+  python3 - "$state" "$key" "$val" <<'PY'
+import sys
+p, k, v = sys.argv[1], sys.argv[2], sys.argv[3]
+lines = [l for l in open(p) if not l.startswith(k + "=")]
+lines.append(f"{k}={v}\n")
+open(p, "w").writelines(sorted(lines))
+PY
+done
+EOF
+chmod +x "$tmp/bin/dbus-update-activation-environment"
+
+run_full_dry() {
+  local mode=$1 icd=$2
+  shift 2
+  env -i PATH="$tmp/bin:$PATH" \
+    XDG_RUNTIME_DIR="$tmp/runtime" \
+    LAGUNA_ENV_BOOTSTRAP="$tmp/no-bootstrap" \
+    LAGUNA_SESSION_DRY_RUN=1 \
+    LAGUNA_SYNC_ENV_IN_DRY_RUN=1 \
+    LAGUNA_DRI_DEV_DIR="$tmp/dev/dri" \
+    LAGUNA_SYS_DRM_DIR="$tmp/sys/class/drm" \
+    LAGUNA_DRI_LIB_DIR="$tmp/usr/lib/dri" \
+    LAGUNA_RENDER_MODE="$mode" \
+    LAGUNA_PVR_ICD="$icd" \
+    MOCK_SYSTEMD_ENV_FILE="$tmp/systemd.env" \
+    MOCK_DBUS_ENV_FILE="$tmp/dbus.env" \
+    MOCK_DBUS_BROKER=1 \
+    "$@" \
+    bash "$script" --print-env
+}
+
+assert_absent() {
+  local pat=$1 hay=$2
+  if grep -q "$pat" <<< "$hay"; then
+    printf 'unexpected match for %s\n' "$pat" >&2
+    exit 1
+  fi
+}
+
+# 1. Auto selects PowerVR Volcanic + Zink when ICD and ELF library exist,
+#    cleaning seeded llvmpipe vars from both launcher and user-manager env.
+cat > "$tmp/systemd.env" <<'EOF'
+AQ_NO_AUX_RENDERER=1
+GALLIUM_DRIVER=llvmpipe
+GBM_ALWAYS_SOFTWARE=1
+LIBGL_ALWAYS_SOFTWARE=1
+MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+QT_QUICK_BACKEND=software
+EOF
+out=$(run_full_dry auto "$tmp/icd/good.json" \
+  AQ_NO_AUX_RENDERER=1 \
+  GALLIUM_DRIVER=llvmpipe \
+  GBM_ALWAYS_SOFTWARE=1 \
+  LIBGL_ALWAYS_SOFTWARE=1 \
+  MESA_LOADER_DRIVER_OVERRIDE=kms_swrast \
+  QT_QUICK_BACKEND=software 2>"$tmp/err1")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+grep -qx 'GALLIUM_DRIVER=zink' <<< "$out"
+grep -qx 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1' <<< "$out"
+grep -qx "VK_DRIVER_FILES=$tmp/icd/good.json" <<< "$out"
+grep -qx "VK_ICD_FILENAMES=$tmp/icd/good.json" <<< "$out"
+grep -qx "AQ_DRM_DEVICES=$tmp/dev/dri/card0" <<< "$out"
+assert_absent '^LIBGL_ALWAYS_SOFTWARE=' "$out"
+assert_absent '^MESA_LOADER_DRIVER_OVERRIDE=' "$out"
+assert_absent '^QT_QUICK_BACKEND=' "$out"
+assert_absent '^AQ_NO_AUX_RENDERER=' "$out"
+sys_env=$(cat "$tmp/systemd.env")
+grep -qx 'GALLIUM_DRIVER=zink' <<< "$sys_env"
+grep -qx "VK_DRIVER_FILES=$tmp/icd/good.json" <<< "$sys_env"
+assert_absent '^LIBGL_ALWAYS_SOFTWARE=' "$sys_env"
+assert_absent '^MESA_LOADER_DRIVER_OVERRIDE=' "$sys_env"
+assert_absent '^QT_QUICK_BACKEND=' "$sys_env"
+assert_absent '^AQ_NO_AUX_RENDERER=' "$sys_env"
+grep -q 'render_mode=pvr-volcanic' "$tmp/err1"
+
+# 2. Multiline JSON + relative library_path resolves against manifest dir (not CWD).
+(cd / && out=$(run_full_dry auto "$tmp/icd/multiline-rel.json" 2>"$tmp/err2") && \
+  grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out" && \
+  grep -qx "VK_DRIVER_FILES=$tmp/icd/multiline-rel.json" <<< "$out")
+
+# 3. Bare library filename resolves via loader LD_LIBRARY_PATH (and fails without it).
+out=$(run_full_dry auto "$tmp/icd/bare-name.json" 2>"$tmp/err3a")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+out=$(run_full_dry auto "$tmp/icd/bare-name.json" LD_LIBRARY_PATH="$tmp/libdir" 2>"$tmp/err3b")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+
+# 4. Reject missing, 0-byte, 4-byte truncated, ET_EXEC, directory, malformed,
+#    NaN, missing-version, and outside-ICD manifests.
+for bad in missing-lib.json empty-lib.json trunc4-lib.json exec-lib.json dir-lib.json malformed.json nan.json missing-versions.json outside-icd.json; do
+  out=$(run_full_dry auto "$tmp/icd/$bad" 2>"$tmp/err_bad")
+  grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+  grep -qx 'GALLIUM_DRIVER=llvmpipe' <<< "$out"
+  assert_absent '^VK_DRIVER_FILES=' "$out"
+  assert_absent '^LAGUNA_PVR_ICD=' "$out"
+done
+
+# 5. Missing zink_dri.so or missing render node falls back cleanly to llvmpipe.
+rm -f "$tmp/usr/lib/dri/zink_dri.so"
+out=$(run_full_dry auto "$tmp/icd/good.json" 2>"$tmp/err5a")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+: > "$tmp/usr/lib/dri/zink_dri.so"
+
+mv "$tmp/dev/dri/renderD128" "$tmp/dev/dri/hidden_render"
+out=$(run_full_dry auto "$tmp/icd/good.json" 2>"$tmp/err5b")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+mv "$tmp/dev/dri/hidden_render" "$tmp/dev/dri/renderD128"
+
+# 6. Switching from seeded pvr-volcanic to llvmpipe clears VK/PVR vars in both
+#    launcher and systemd user-manager env.
+out=$(run_full_dry llvmpipe "$tmp/icd/good.json" \
+  GALLIUM_DRIVER=zink \
+  PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 \
+  VK_DRIVER_FILES=/old.json \
+  VK_ICD_FILENAMES=/old.json 2>"$tmp/err6")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+grep -qx 'GALLIUM_DRIVER=llvmpipe' <<< "$out"
+assert_absent '^VK_DRIVER_FILES=' "$out"
+assert_absent '^VK_ICD_FILENAMES=' "$out"
+assert_absent '^PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=' "$out"
+assert_absent '^LAGUNA_PVR_ICD=' "$out"
+sys_env=$(cat "$tmp/systemd.env")
+grep -qx 'GALLIUM_DRIVER=llvmpipe' <<< "$sys_env"
+assert_absent '^VK_DRIVER_FILES=' "$sys_env"
+assert_absent '^VK_ICD_FILENAMES=' "$sys_env"
+assert_absent '^PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=' "$sys_env"
+assert_absent '^LAGUNA_PVR_ICD=' "$sys_env"
+
+# 7. Switching from seeded pvr-volcanic to native-dri clears BOTH zink/VK and software vars.
+: > "$tmp/usr/lib/dri/powervr_dri.so"
+out=$(run_full_dry native-dri "$tmp/icd/good.json" \
+  GALLIUM_DRIVER=zink \
+  PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 \
+  VK_DRIVER_FILES=/old.json \
+  VK_ICD_FILENAMES=/old.json \
+  LIBGL_ALWAYS_SOFTWARE=1 \
+  MESA_LOADER_DRIVER_OVERRIDE=kms_swrast 2>"$tmp/err7")
+grep -qx 'LAGUNA_RENDER_MODE=native-dri' <<< "$out"
+assert_absent '^GALLIUM_DRIVER=' "$out"
+assert_absent '^VK_DRIVER_FILES=' "$out"
+assert_absent '^PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=' "$out"
+assert_absent '^LAGUNA_PVR_ICD=' "$out"
+assert_absent '^LIBGL_ALWAYS_SOFTWARE=' "$out"
+sys_env=$(cat "$tmp/systemd.env")
+grep -qx 'LAGUNA_RENDER_MODE=native-dri' <<< "$sys_env"
+assert_absent '^GALLIUM_DRIVER=' "$sys_env"
+assert_absent '^VK_DRIVER_FILES=' "$sys_env"
+assert_absent '^LAGUNA_PVR_ICD=' "$sys_env"
+rm -f "$tmp/usr/lib/dri/powervr_dri.so"
+
+# 8. dbus-broker active or probe failure must NEVER send VAR= to
+#    dbus-update-activation-environment, while standalone dbus-daemon (or custom
+#    DBUS_SESSION_BUS_ADDRESS) updates both buses and warns on systemctl failure.
+: > "$tmp/dbus.env"
+out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+  MOCK_DBUS_BROKER=1 MOCK_SYSTEMD_FAIL=1 2>"$tmp/err8a")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+grep -qx "LAGUNA_PVR_ICD=$tmp/icd/good.json" <<< "$out"
+test ! -s "$tmp/dbus.env"
+grep -q 'warning: failed to sync systemd --user' "$tmp/err8a"
+
+: > "$tmp/dbus.env"
+out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+  MOCK_DBUS_BROKER=error MOCK_SYSTEMD_FAIL=1 2>"$tmp/err8err")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+test ! -s "$tmp/dbus.env"
+grep -q 'warning: failed to sync systemd --user' "$tmp/err8err"
+
+: > "$tmp/dbus.env"
+out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+  MOCK_DBUS_BROKER=0 MOCK_SYSTEMD_FAIL=1 2>"$tmp/err8b")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+grep -q 'warning: failed to sync systemd --user' "$tmp/err8b"
+dbus_env=$(cat "$tmp/dbus.env")
+grep -qx 'GALLIUM_DRIVER=zink' <<< "$dbus_env"
+grep -qx "LAGUNA_PVR_ICD=$tmp/icd/good.json" <<< "$dbus_env"
+grep -qx 'LIBGL_ALWAYS_SOFTWARE=' <<< "$dbus_env"
+grep -qx 'MESA_LOADER_DRIVER_OVERRIDE=' <<< "$dbus_env"
+
+: > "$tmp/dbus.env"
+out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+  MOCK_DBUS_BROKER=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/runtime/%62us" 2>"$tmp/err8esc")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+test ! -s "$tmp/dbus.env"
+
+for bad_addr in \
+  "unix:path=$tmp/runtime/bus,path=$tmp/other" \
+  "unix:path=$tmp/runtime/%00bus" \
+  "unix:path=$tmp/custom-bus,g%00uid=x" \
+  "unix:path=$tmp/custom%2" \
+  "unix:path=$tmp/custom,guid=%GG" \
+  "unix:path=$tmp/runtime/bus,abstract=other"; do
+  : > "$tmp/dbus.env"
+  out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+    MOCK_DBUS_BROKER=1 DBUS_SESSION_BUS_ADDRESS="$bad_addr" 2>"$tmp/err8bad")
+  grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+  test ! -s "$tmp/dbus.env"
+done
+
+: > "$tmp/dbus.env"
+out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+  MOCK_DBUS_BROKER=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/custom-bus" 2>"$tmp/err8c")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+sys_env=$(cat "$tmp/systemd.env")
+grep -qx "LAGUNA_PVR_ICD=$tmp/icd/good.json" <<< "$sys_env"
+dbus_env=$(cat "$tmp/dbus.env")
+grep -qx 'GALLIUM_DRIVER=zink' <<< "$dbus_env"
+grep -qx 'LIBGL_ALWAYS_SOFTWARE=' <<< "$dbus_env"
+
+# 9. Unknown LAGUNA_RENDER_MODE is rejected explicitly and falls back to llvmpipe.
+out=$(run_full_dry bogus-mode "$tmp/icd/good.json" 2>"$tmp/err9")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+grep -q 'unknown LAGUNA_RENDER_MODE=bogus-mode' "$tmp/err9"
+
+# 10. Pre-DM --write-env + uwsm/env.d POSIX user session handoff, fallback stamp,
+#     and zero root compositor execution.
+rm -f "$tmp/runtime/laguna-hyprland-gpu-fallback" "$tmp/laguna-graphics.env"
+! grep -qE '(--i-am-really-stupid|HOME=/root|/run/user/0|exec "\$hyprland_bin")' "$script"
+
+env -i PATH="$tmp/bin:$PATH" \
+  XDG_RUNTIME_DIR="$tmp/runtime" \
+  LAGUNA_ENV_BOOTSTRAP="$tmp/no-bootstrap" \
+  LAGUNA_DRI_DEV_DIR="$tmp/dev/dri" \
+  LAGUNA_SYS_DRM_DIR="$tmp/sys/class/drm" \
+  LAGUNA_DRI_LIB_DIR="$tmp/usr/lib/dri" \
+  LAGUNA_RENDER_MODE=auto \
+  LAGUNA_PVR_ICD="$tmp/icd/good.json" \
+  bash "$script" --write-env "$tmp/laguna-graphics.env" 2>"$tmp/err10a"
+grep -qx "export LAGUNA_RENDER_MODE='pvr-volcanic'" "$tmp/laguna-graphics.env"
+grep -qx "export AQ_DRM_DEVICES='$tmp/dev/dri/card0'" "$tmp/laguna-graphics.env"
+
+mkdir -p "$tmp/user-home" "$tmp/user-state/omamobile"
+uout=$(env -i PATH="$PATH" HOME="$tmp/user-home" XDG_STATE_HOME="$tmp/user-state" \
+  LAGUNA_ALLOW_FAKE_DRM=1 OMAMOBILE_LAGUNA_GRAPHICS_ENV="$tmp/laguna-graphics.env" \
+  OMAMOBILE_LAGUNA_SYSTEM_FALLBACK="$tmp/no-sys-fallback" \
+  sh -eu -c '. "$1"; env | sort' _ "$uwsm_env")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$uout"
+grep -qx 'GALLIUM_DRIVER=zink' <<< "$uout"
+grep -qx 'QSG_RHI_BACKEND=opengl' <<< "$uout"
+grep -qx "AQ_DRM_DEVICES=$tmp/dev/dri/card0" <<< "$uout"
+cflags=$(env -i PATH="$PATH" HOME="$tmp/user-home" XDG_STATE_HOME="$tmp/user-state" \
+  OMAMOBILE_LAGUNA_GRAPHICS_ENV="$tmp/missing-env" \
+  OMAMOBILE_LAGUNA_SYSTEM_FALLBACK="$tmp/no-sys-fallback" \
+  CHROMIUM_USER_FLAGS="--enable-wayland-ime --use-gl=angle" \
+  sh -eu -c '. "$1"; printf "%s\n" "$CHROMIUM_USER_FLAGS"' _ "$uwsm_env")
+for flag in --enable-wayland-ime --use-gl=angle --use-angle=gles '--disable-features=Vulkan,UseSkiaGraphite' --disable-gpu-rasterization --ignore-gpu-blocklist; do
+  [[ " $cflags " == *" $flag "* ]]
+done
+[[ $(grep -o -- '--use-gl=angle' <<< "$cflags" | wc -l) -eq 1 ]]
+
+ufail=$(env -i PATH="$PATH" HOME="$tmp/user-home" XDG_STATE_HOME="$tmp/user-state" \
+  OMAMOBILE_LAGUNA_GRAPHICS_ENV="$tmp/missing-env" \
+  OMAMOBILE_LAGUNA_SYSTEM_FALLBACK="$tmp/no-sys-fallback" \
+  sh -eu -c '. "$1"; env | sort' _ "$uwsm_env")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$ufail"
+grep -qx 'GALLIUM_DRIVER=llvmpipe' <<< "$ufail"
+grep -qx 'QT_QUICK_BACKEND=software' <<< "$ufail"
+
+: > "$tmp/user-state/omamobile/laguna-gpu-fallback"
+ustamp=$(env -i PATH="$PATH" HOME="$tmp/user-home" XDG_STATE_HOME="$tmp/user-state" \
+  LAGUNA_ALLOW_FAKE_DRM=1 OMAMOBILE_LAGUNA_GRAPHICS_ENV="$tmp/laguna-graphics.env" \
+  OMAMOBILE_LAGUNA_SYSTEM_FALLBACK="$tmp/no-sys-fallback" \
+  sh -eu -c '. "$1"; env | sort' _ "$uwsm_env")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$ustamp"
+grep -qx 'LIBGL_ALWAYS_SOFTWARE=1' <<< "$ustamp"
+assert_absent '^VK_DRIVER_FILES=' "$ustamp"
+rm -f "$tmp/user-state/omamobile/laguna-gpu-fallback"
+
+: > "$tmp/runtime/laguna-hyprland-gpu-fallback"
+out=$(run_full_dry auto "$tmp/icd/good.json" 2>"$tmp/err10b")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+
+# 11. Explicit pvr-volcanic clears fallback stamp and overrides bootstrap software vars.
+cat > "$tmp/bootstrap.sh" <<'EOF'
+export LIBGL_ALWAYS_SOFTWARE=1
+export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+export QT_QUICK_BACKEND=software
+EOF
+out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+  LAGUNA_ENV_BOOTSTRAP="$tmp/bootstrap.sh" 2>"$tmp/err11")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+assert_absent '^LIBGL_ALWAYS_SOFTWARE=' "$out"
+assert_absent '^MESA_LOADER_DRIVER_OVERRIDE=' "$out"
+assert_absent '^QT_QUICK_BACKEND=' "$out"
+test ! -e "$tmp/runtime/laguna-hyprland-gpu-fallback"
+
+# 12. Chromium flags live in uwsm/env.d CHROMIUM_USER_FLAGS (no /etc/chromium-flags.conf
+#     or /usr/local/bin wrapper), and laguna-graphics-start runs with env -i (no HOME).
+[[ ! -e $pkg_dir/bin/chromium && ! -e $pkg_dir/etc/chromium-flags.conf ]]
+cat > "$tmp/env-bootstrap" <<'EOF'
+: "$HOME"
+EOF
+env -i PATH="$tmp/bin:$PATH" \
+  XDG_RUNTIME_DIR="$tmp/runtime" \
+  LAGUNA_ENV_BOOTSTRAP="$tmp/env-bootstrap" \
+  LAGUNA_DRI_DEV_DIR="$tmp/dev/dri" \
+  LAGUNA_SYS_DRM_DIR="$tmp/sys/class/drm" \
+  LAGUNA_DRI_LIB_DIR="$tmp/usr/lib/dri" \
+  LAGUNA_RENDER_STATE_DIR="$tmp/runtime" \
+  LAGUNA_USER_FALLBACK_FILE="$tmp/nonexistent-user-fallback" \
+  LAGUNA_SYSTEM_FALLBACK_FILE="$tmp/nonexistent-system-fallback" \
+  "$script" --write-env "$tmp/nohome-graphics.env" >/dev/null
+grep -q '^export LAGUNA_RENDER_MODE=' "$tmp/nohome-graphics.env"
+grep -q 'systemd-modules-load.service' "$pkg_dir/vendor/systemd/system/powervr-bind.service"
+grep -q 'ConditionPathExists=/sys/bus/platform/drivers/powervr/bind' "$pkg_dir/vendor/systemd/system/powervr-bind.service"
+
+# 13. Sleep drop-in, PKGBUILD metadata, descriptor & mustang parity checks.
+sleepconf=$pkg_dir/vendor/systemd/sleep.conf.d/10-omamobile.conf
+[[ $(grep -v '^#' "$sleepconf" | grep -c .) -eq 6 && $(grep -v '^#' "$sleepconf" | sed -n 1p) == "[Sleep]" ]]
+for line in SuspendState=freeze MemorySleepMode=s2idle AllowHibernation=no AllowHybridSleep=no AllowSuspendThenHibernate=no; do
+  grep -qx "$line" "$sleepconf"
+done
+grep -q 'omamobile-keyring' "$pkg_dir/PKGBUILD"
+grep -q '^install=omamobile-device-rango.install$' "$pkg_dir/PKGBUILD"
+! grep -q 'etc/chromium-flags.conf' "$pkg_dir/PKGBUILD" || exit 1
+if [[ -f $pkg_dir/../../device/rango/device.conf ]]; then
+  cmp -s "$pkg_dir/device.conf" "$pkg_dir/../../device/rango/device.conf"
+fi
+if [[ -f $pkg_dir/../omamobile-device-mustang/src/reboot-to.c ]]; then
+  for shared in \
+    src/reboot-to.c \
+    build \
+    bin/laguna-graphics-start \
+    bin/omamobile-bt-addr \
+    bin/omamobile-bt-coex \
+    bin/omamobile-thermal-charger-guard \
+    bin/omamobile-wlan-mac \
+    uwsm/env.d/20-omamobile-laguna-graphics \
+    etc/omamobile-mirrorlist \
+    vendor/systemd/sleep.conf.d/10-omamobile.conf \
+    vendor/systemd/system.conf.d/10-omamobile-reboot-watchdog.conf \
+    vendor/systemd/network/20-usb-gadget.network \
+    vendor/NetworkManager/conf.d/10-omamobile-usb.conf \
+    vendor/systemd/system/display-manager.service.d/10-omamobile-laguna.conf \
+    vendor/systemd/system/omamobile-thermal-charger-guard.service \
+    vendor/systemd/system/powervr-bind.service; do
+    cmp -s "$pkg_dir/$shared" "$pkg_dir/../omamobile-device-mustang/$shared" || {
+      echo "shared file drifted from omamobile-device-mustang: $shared" >&2
+      exit 1
+    }
+  done
+  cmp -s "$pkg_dir/omamobile-device-rango.install" "$pkg_dir/../omamobile-device-mustang/omamobile-device-mustang.install"
+fi
+blobs=$(find "$pkg_dir" \( -path "$pkg_dir/pkg" -o -path "$pkg_dir/src/build" \) -prune -o -type f \( -name '*.ko' -o -name '*.bin' -o -name '*.hcd' -o -name '*.img' -o -name '*.wmfw' \) -print)
+[[ -z $blobs ]]
+macs=$(grep -rEn '\b([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b' --exclude-dir=build "$pkg_dir" | grep -vE '00:00:00:00:00:00|AA:AA:AA:AA:AA:AA|02:11:22:33:44:55|00:00:5[eE]:00:53:' || true)
+[[ -z $macs ]]
+
+# 14. Build reboot-to and verify full package install layout (zero /usr/local,
+#     /usr/lib/modules-load.d, sd[a-e] storage guard, watchdog, USB gadget, uwsm,
+#     and rango dual-panel / Lid-state wiring).
+"$pkg_dir/build" "$tmp/cbuild"
+[[ -x $tmp/cbuild/reboot-to ]]
+"$pkg_dir/install" "$tmp/stage" "$tmp/cbuild"
+[[ ! -e $tmp/stage/usr/local ]]
+[[ ! -e $tmp/stage/etc/modules-load.d ]]
+[[ ! -e $tmp/stage/usr/lib/systemd/system/laguna-hyprland.service ]]
+for req in \
+  usr/bin/reboot-to \
+  usr/bin/omamobile-bt-coex \
+  usr/bin/omamobile-bt-addr \
+  usr/bin/omamobile-wlan-mac \
+  usr/bin/omamobile-thermal-charger-guard \
+  usr/lib/omamobile-device-rango/laguna-graphics-start \
+  usr/lib/omamobile-device-rango/rango-lid-state \
+  usr/share/uwsm/env.d/20-omamobile-laguna-graphics \
+  etc/pacman.d/omamobile-mirrorlist \
+  usr/lib/modules-load.d/laguna-rango.conf \
+  usr/lib/udev/rules.d/10-omamobile-storage.rules \
+  usr/lib/udev/rules.d/65-laguna-powervr-pm.rules \
+  usr/lib/udev/rules.d/80-omamobile-bt-addr.rules \
+  usr/lib/udev/rules.d/80-omamobile-wlan-mac.rules \
+  usr/lib/environment.d/40-omamobile-power-key.conf \
+  usr/lib/environment.d/50-laguna-mesa-cache.conf \
+  usr/lib/environment.d/55-rango-monitor-handoff.conf \
+  usr/share/omamobile/hypr/device.lua \
+  usr/share/omamobile/hypr/rango-monitors.lua \
+  usr/lib/systemd/sleep.conf.d/10-omamobile.conf \
+  usr/lib/systemd/system.conf.d/10-omamobile-reboot-watchdog.conf \
+  usr/lib/systemd/network/20-usb-gadget.network \
+  usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf \
+  usr/lib/systemd/system/display-manager.service.d/10-omamobile-laguna.conf \
+  usr/lib/systemd/system/omamobile-laguna-graphics.service \
+  usr/lib/systemd/system/omamobile-bt-coex.service \
+  usr/lib/systemd/system/omamobile-bt-addr@.service \
+  usr/lib/systemd/system/omamobile-thermal-charger-guard.service \
+  usr/lib/systemd/system/powervr-bind.service \
+  usr/share/omamobile/device.conf \
+  usr/share/omamobile/device-rango/version \
+  usr/share/licenses/omamobile-device-rango/LICENSE; do
+  [[ -e $tmp/stage/$req ]]
+done
+for want in omamobile-laguna-graphics.service powervr-bind.service omamobile-bt-coex.service omamobile-thermal-charger-guard.service; do
+  [[ -L $tmp/stage/usr/lib/systemd/system/multi-user.target.wants/$want ]]
+done
+grep -qx 'brcmfmac' "$tmp/stage/usr/lib/modules-load.d/laguna-rango.conf"
+assert_absent '^hci_lga_aoc$' "$tmp/stage/usr/lib/modules-load.d/laguna-rango.conf"
+grep -q 'DRIVERS=="google-lga-aoc"' "$tmp/stage/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules"
+grep -c '^ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci\[0-9\]\*", ENV{DEVTYPE}=="host", .*omamobile-bt-addr@%k\.service"$' "$tmp/stage/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules" >/dev/null
+grep -q 'ATTR{power/autosuspend_delay_ms}="1000"' "$tmp/stage/usr/lib/udev/rules.d/65-laguna-powervr-pm.rules"
+grep -q 'KERNEL=="sd\[a-e\]", MODE="0000"' "$tmp/stage/usr/lib/udev/rules.d/10-omamobile-storage.rules"
+grep -q 'KERNEL=="sd\[a-e\]\[0-9\]\*"' "$tmp/stage/usr/lib/udev/rules.d/10-omamobile-storage.rules"
+assert_absent 'killall -TERM squeekboard' "$(cat "$tmp/stage/usr/share/omamobile/hypr/rango-monitors.lua")"
+grep -q '/usr/lib/omamobile-device-rango/rango-lid-state' "$tmp/stage/usr/share/omamobile/hypr/rango-monitors.lua"
+grep -q 'rango-monitors.lua' "$tmp/stage/usr/share/omamobile/hypr/device.lua"
+grep -qx 'MESA_SHADER_CACHE_MAX_SIZE=256M' "$tmp/stage/usr/lib/environment.d/50-laguna-mesa-cache.conf"
+grep -qx 'OMAMOBILE_MONITOR_HANDOFF=1' "$tmp/stage/usr/lib/environment.d/55-rango-monitor-handoff.conf"
+grep -qE '^Before=.*\bomamobile-laguna-graphics\.service\b' "$tmp/stage/usr/lib/systemd/system/powervr-bind.service"
+grep -qE '^After=.*\bpowervr-bind\.service\b' "$tmp/stage/usr/lib/systemd/system/omamobile-laguna-graphics.service"
+grep -qE '^After=.*\bomamobile-laguna-graphics\.service\b' "$tmp/stage/usr/lib/systemd/system/display-manager.service.d/10-omamobile-laguna.conf"
+
+mkdir -p "$tmp/fakebin"
+bt_coex=$pkg_dir/bin/omamobile-bt-coex
+bt_addr=$pkg_dir/bin/omamobile-bt-addr
+bash -n "$bt_coex"
+bash -n "$bt_addr"
+
+mkdir -p "$tmp/coex/net" "$tmp/coex/mod" "$tmp/coex/drv/brcmfmac"
+: > "$tmp/coex/modprobe.log"
+cat > "$tmp/fakebin/modprobe" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${MOCK_MODPROBE_LOG:?}"
+EOF
+chmod +x "$tmp/fakebin/modprobe"
+
+if OMAMOBILE_BT_COEX_SYS_NET="$tmp/coex/net" \
+   OMAMOBILE_BT_COEX_SYS_MODULE="$tmp/coex/mod" \
+   OMAMOBILE_BT_COEX_MODPROBE_BIN="$tmp/fakebin/modprobe" \
+   OMAMOBILE_BT_COEX_POLL_INTERVAL=0 \
+   OMAMOBILE_BT_COEX_MAX_WAIT_STEPS=1 \
+   MOCK_MODPROBE_LOG="$tmp/coex/modprobe.log" \
+   bash "$bt_coex" 2>"$tmp/coex.err"; then
+  echo "expected omamobile-bt-coex timeout without brcmfmac" >&2
+  exit 1
+fi
+[[ ! -s "$tmp/coex/modprobe.log" ]]
+
+mkdir -p "$tmp/coex/mod/brcmfmac" "$tmp/coex/net/wlP1p1s0/device"
+ln -sfn "$tmp/coex/drv/brcmfmac" "$tmp/coex/net/wlP1p1s0/device/driver"
+OMAMOBILE_BT_COEX_SYS_NET="$tmp/coex/net" \
+OMAMOBILE_BT_COEX_SYS_MODULE="$tmp/coex/mod" \
+OMAMOBILE_BT_COEX_MODPROBE_BIN="$tmp/fakebin/modprobe" \
+OMAMOBILE_BT_COEX_POLL_INTERVAL=0 \
+OMAMOBILE_BT_COEX_MAX_WAIT_STEPS=1 \
+MOCK_MODPROBE_LOG="$tmp/coex/modprobe.log" \
+bash "$bt_coex"
+[[ $(cat "$tmp/coex/modprobe.log") == "hci_lga_aoc" ]]
+
+mkdir -p "$tmp/coex/mod/hci_lga_aoc"
+: > "$tmp/coex/modprobe.log"
+OMAMOBILE_BT_COEX_SYS_NET="$tmp/coex/net" \
+OMAMOBILE_BT_COEX_SYS_MODULE="$tmp/coex/mod" \
+OMAMOBILE_BT_COEX_MODPROBE_BIN="$tmp/fakebin/modprobe" \
+MOCK_MODPROBE_LOG="$tmp/coex/modprobe.log" \
+bash "$bt_coex"
+[[ ! -s "$tmp/coex/modprobe.log" ]]
+
+cat > "$tmp/fakebin/btmgmt" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+state=${MOCK_BTMGMT_STATE:?}
+log=${MOCK_BTMGMT_LOG:?}
+[[ ${1:-} == --index && ${2:-} == 0 ]] || exit 1
+shift 2
+printf '%s\n' "$*" >> "$log"
+source "$state"
+case "${1:-}" in
+  info)
+    if [[ $powered == 1 ]]; then
+      echo "current settings: powered connectable bondable ssp"
+    else
+      echo "current settings: connectable bondable ssp"
+    fi
+    echo "addr $addr version 14 manufacturer 15 class 0x000000"
+    ;;
+  power)
+    case "${2:-}" in
+      on) powered=1 ;;
+      off) powered=0 ;;
+      *) exit 1 ;;
+    esac
+    printf 'powered=%s\naddr=%s\n' "$powered" "$addr" > "$state"
+    ;;
+  public-addr)
+    addr=${2:?}
+    printf 'powered=%s\naddr=%s\n' "$powered" "$addr" > "$state"
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/fakebin/btmgmt"
+
+printf 'powered=0\naddr=AA:AA:AA:AA:AA:AA\n' > "$tmp/bt.state"
+: > "$tmp/btmgmt.log"
+
+printf '02:11:22:33:44:55\0' > "$tmp/bt_addr_local"
+OMAMOBILE_BT_ADDR_SOURCE="$tmp/bt_addr_local" \
+OMAMOBILE_BT_ADDR_MGMT_BIN="$tmp/fakebin/btmgmt" \
+MOCK_BTMGMT_STATE="$tmp/bt.state" \
+MOCK_BTMGMT_LOG="$tmp/btmgmt.log" \
+bash "$bt_addr" hci0
+[[ ! -s "$tmp/btmgmt.log" ]]
+
+printf '00:00:5e:00:53:01\0' > "$tmp/bt_addr_valid"
+OMAMOBILE_BT_ADDR_SOURCE="$tmp/bt_addr_valid" \
+OMAMOBILE_BT_ADDR_MGMT_BIN="$tmp/fakebin/btmgmt" \
+OMAMOBILE_BT_ADDR_WAIT_SEC=0 \
+OMAMOBILE_BT_ADDR_READD_SEC=0 \
+MOCK_BTMGMT_STATE="$tmp/bt.state" \
+MOCK_BTMGMT_LOG="$tmp/btmgmt.log" \
+bash "$bt_addr" hci0
+grep -qx 'powered=1' "$tmp/bt.state"
+grep -qx 'addr=00:00:5E:00:53:01' "$tmp/bt.state"
+grep -qx 'public-addr 00:00:5E:00:53:01' "$tmp/btmgmt.log"
+
+: > "$tmp/btmgmt.log"
+OMAMOBILE_BT_ADDR_SOURCE="$tmp/bt_addr_valid" \
+OMAMOBILE_BT_ADDR_MGMT_BIN="$tmp/fakebin/btmgmt" \
+OMAMOBILE_BT_ADDR_WAIT_SEC=0 \
+MOCK_BTMGMT_STATE="$tmp/bt.state" \
+MOCK_BTMGMT_LOG="$tmp/btmgmt.log" \
+bash "$bt_addr" hci0
+assert_absent '^public-addr' "$tmp/btmgmt.log"
+
+# Dry-run output must not leak unrelated OMAMOBILE_* env vars.
+out=$(run_full_dry auto "$tmp/icd/good.json" OMAMOBILE_SSH_HOST="example-host" 2>"$tmp/err15")
+assert_absent '^OMAMOBILE_SSH_HOST=' "$out"
+
+# --- omamobile-thermal-charger-guard unit tests ---
+tcg=$pkg_dir/bin/omamobile-thermal-charger-guard
+sh -n "$tcg"
+
+stage_tcg="$tmp/stage-tcg"
+"$pkg_dir/install" "$stage_tcg" "$tmp/cbuild"
+test -x "$stage_tcg/usr/bin/omamobile-thermal-charger-guard"
+test -f "$stage_tcg/usr/lib/systemd/system/omamobile-thermal-charger-guard.service"
+test -L "$stage_tcg/usr/lib/systemd/system/multi-user.target.wants/omamobile-thermal-charger-guard.service"
+grep -q 'Before=display-manager.service' "$stage_tcg/usr/lib/systemd/system/omamobile-thermal-charger-guard.service"
+
+tcg_root="$tmp/tcg"
+mkdir -p \
+  "$tcg_root/thermal/thermal_zone0" "$tcg_root/thermal/thermal_zone1" \
+  "$tcg_root/thermal/thermal_zone2" "$tcg_root/thermal/thermal_zone3" \
+  "$tcg_root/thermal/thermal_zone4" "$tcg_root/thermal/thermal_zone5" \
+  "$tcg_root/thermal/thermal_zone6" "$tcg_root/thermal/thermal_zone7" \
+  "$tcg_root/thermal/thermal_zone8" "$tcg_root/thermal/thermal_zone9" \
+  "$tcg_root/thermal/cooling_device0" \
+  "$tcg_root/psy/max77779-battery" "$tcg_root/psy/max77779-charger" \
+  "$tcg_root/cpufreq/policy0" "$tcg_root/cpufreq/policy2" "$tcg_root/cpufreq/policy7" \
+  "$tcg_root/devfreq/34f00000.gpu" "$tcg_root/backlight/panel0" \
+  "$tcg_root/proc/4001" "$tcg_root/proc/4002" "$tcg_root/proc/4003" \
+  "$tcg_root/run" "$tcg_root/var"
+
+printf 'battery-thermal\n' > "$tcg_root/thermal/thermal_zone0/type"
+printf 'big-thermal\n' > "$tcg_root/thermal/thermal_zone1/type"
+printf 'rfpa-thermal\n' > "$tcg_root/thermal/thermal_zone2/type"
+printf 'quiet-thermal\n' > "$tcg_root/thermal/thermal_zone3/type"
+printf 'chg-thermal\n' > "$tcg_root/thermal/thermal_zone4/type"
+printf 'usb-pwr-thermal\n' > "$tcg_root/thermal/thermal_zone5/type"
+printf 'flash-thermal\n' > "$tcg_root/thermal/thermal_zone6/type"
+printf 'disp0-thermal\n' > "$tcg_root/thermal/thermal_zone7/type"
+printf 'north-thermal\n' > "$tcg_root/thermal/thermal_zone8/type"
+printf 'soc-thermal\n' > "$tcg_root/thermal/thermal_zone9/type"
+printf '7\n' > "$tcg_root/thermal/cooling_device0/cur_state"
+
+for p in policy0 policy2 policy7; do
+  printf '300000 900000 1200000 1600000 1800000 2000000 2100000 2400000 3200000\n' > "$tcg_root/cpufreq/$p/scaling_available_frequencies"
+  printf '300000\n' > "$tcg_root/cpufreq/$p/cpuinfo_min_freq"
+  printf '3200000\n' > "$tcg_root/cpufreq/$p/cpuinfo_max_freq"
+  printf '300000\n' > "$tcg_root/cpufreq/$p/scaling_min_freq"
+  printf '3200000\n' > "$tcg_root/cpufreq/$p/scaling_max_freq"
+done
+printf '198000000 435000000 750000000 1094000000\n' > "$tcg_root/devfreq/34f00000.gpu/available_frequencies"
+printf '1094000000\n' > "$tcg_root/devfreq/34f00000.gpu/max_freq"
+printf '1000\n' > "$tcg_root/backlight/panel0/max_brightness"
+printf '900\n' > "$tcg_root/backlight/panel0/brightness"
+printf 'llama-server\n' > "$tcg_root/proc/4001/comm"
+printf 'llama-server\0--model\0test\0' > "$tcg_root/proc/4001/cmdline"
+printf 'stress-ng\n' > "$tcg_root/proc/4002/comm"
+printf '/usr/bin/stress-ng\0' > "$tcg_root/proc/4002/cmdline"
+printf 'sshd\n' > "$tcg_root/proc/4003/comm"
+printf '/usr/bin/sshd\0' > "$tcg_root/proc/4003/cmdline"
+
+set_tcg_temps() {
+  local bat=$1 die=$2 ntc=${3:-28000} usbpwr=${4:-28000} chg=${5:-28000}
+  printf '%s\n' "$bat" > "$tcg_root/thermal/thermal_zone0/temp"
+  printf '%s\n' "$die" > "$tcg_root/thermal/thermal_zone1/temp"
+  printf '%s\n' "$ntc" > "$tcg_root/thermal/thermal_zone2/temp"
+  printf '%s\n' "$ntc" > "$tcg_root/thermal/thermal_zone3/temp"
+  printf '%s\n' "$chg" > "$tcg_root/thermal/thermal_zone4/temp"
+  printf '%s\n' "$usbpwr" > "$tcg_root/thermal/thermal_zone5/temp"
+  printf '%s\n' "$ntc" > "$tcg_root/thermal/thermal_zone6/temp"
+  printf '%s\n' "$ntc" > "$tcg_root/thermal/thermal_zone7/temp"
+  printf '%s\n' "$ntc" > "$tcg_root/thermal/thermal_zone8/temp"
+  printf '%s\n' "$ntc" > "$tcg_root/thermal/thermal_zone9/temp"
+}
+
+run_tcg() {
+  local now_s=$1
+  SYS_THERMAL_DIR="$tcg_root/thermal" \
+  SYS_POWER_SUPPLY_DIR="$tcg_root/psy" \
+  SYS_CPUFREQ_DIR="$tcg_root/cpufreq" \
+  SYS_DEVFREQ_DIR="$tcg_root/devfreq" \
+  SYS_BACKLIGHT_DIR="$tcg_root/backlight" \
+  PROC_DIR="$tcg_root/proc" \
+  STATE_FILE="$tcg_root/run/state" \
+  PERSIST_FILE="$tcg_root/run/persist" \
+  LOG_FILE="$tcg_root/run/log" \
+  SHUTDOWN_RECORD_FILE="$tcg_root/var/last-thermal-shutdown.json" \
+  NOW_EPOCH_OVERRIDE="$now_s" \
+  KILL_CMD="echo \"\$1:\$2\" >> '$tcg_root/run/killed'" \
+  DPMS_CMD="echo dpms_off >> '$tcg_root/run/dpms'" \
+  SYNC_CMD="echo synced >> '$tcg_root/run/sync'" \
+  POWEROFF_CMD="echo poweroff >> '$tcg_root/run/poweroff'" \
+  sh "$tcg" --once
+}
+
+printf '1\n' > "$tcg_root/psy/max77779-charger/online"
+printf 'auto\n' > "$tcg_root/psy/max77779-charger/charge_behaviour"
+printf '1500000\n' > "$tcg_root/psy/max77779-charger/input_current_limit"
+printf '79\n' > "$tcg_root/psy/max77779-battery/capacity"
+set_tcg_temps 28000 35000 28000 28000 28000
+run_tcg 1000
+grep -qx 'tier=STEADY' "$tcg_root/run/state"
+grep -qx 'skin_source=ntc8' "$tcg_root/run/state"
+grep -qx 'auto' "$tcg_root/psy/max77779-charger/charge_behaviour"
+
+printf '80\n' > "$tcg_root/psy/max77779-battery/capacity"
+run_tcg 1005
+grep -qx 'inhibit-charge' "$tcg_root/psy/max77779-charger/charge_behaviour"
+printf '78\n' > "$tcg_root/psy/max77779-battery/capacity"
+run_tcg 1010
+grep -qx 'inhibit-charge' "$tcg_root/psy/max77779-charger/charge_behaviour"
+printf '75\n' > "$tcg_root/psy/max77779-battery/capacity"
+run_tcg 1015
+grep -qx 'auto' "$tcg_root/psy/max77779-charger/charge_behaviour"
+
+printf '60\n' > "$tcg_root/psy/max77779-battery/capacity"
+set_tcg_temps 40000 50000 35000 35000 35000
+run_tcg 2000
+grep -qx 'defender_active=1' "$tcg_root/run/state"
+grep -qx 'inhibit-charge' "$tcg_root/psy/max77779-charger/charge_behaviour"
+set_tcg_temps 32000 40000 30000 30000 30000
+run_tcg 2100
+grep -qx 'defender_active=1' "$tcg_root/run/state"
+run_tcg 3000
+grep -qx 'defender_active=0' "$tcg_root/run/state"
+grep -qx 'auto' "$tcg_root/psy/max77779-charger/charge_behaviour"
+
+set_tcg_temps 42000 60000 35000 35000 35000
+run_tcg 20000
+grep -qx 'tier=HOT' "$tcg_root/run/state"
+grep -qx '1200000' "$tcg_root/cpufreq/policy7/scaling_max_freq"
+grep -qx '435000000' "$tcg_root/devfreq/34f00000.gpu/max_freq"
+
+: > "$tcg_root/run/killed"
+: > "$tcg_root/run/dpms"
+set_tcg_temps 35000 92000 35000 35000 35000
+run_tcg 20100
+grep -qx 'tier=EMERGENCY' "$tcg_root/run/state"
+grep -qx '4001:llama-server' "$tcg_root/run/killed"
+grep -qx '4002:stress-ng' "$tcg_root/run/killed"
+assert_absent '4003:sshd' "$tcg_root/run/killed"
+grep -qx 'dpms_off' "$tcg_root/run/dpms"
+
+# 6. CRITICAL requires 2 consecutive readings; transient spike resets without shutdown.
+: > "$tcg_root/run/poweroff"
+rm -f "$tcg_root/var/last-thermal-shutdown.json" "$tcg_root/run/persist" "$tcg_root/proc/uptime"
+set_tcg_temps 52000 70000 35000 35000 35000
+run_tcg 20200
+grep -qx 'tier=CRITICAL' "$tcg_root/run/state"
+grep -qx 'critical_streak=1' "$tcg_root/run/state"
+grep -qx 'boot_grace=0' "$tcg_root/run/state"
+grep -qx 'inhibit-charge' "$tcg_root/psy/max77779-charger/charge_behaviour"
+grep -qx '900000' "$tcg_root/cpufreq/policy7/scaling_max_freq"
+grep -qx '198000000' "$tcg_root/devfreq/34f00000.gpu/max_freq"
+grep -q 'CRITICAL pending confirmation (1/2)' "$tcg_root/run/log"
+test ! -e "$tcg_root/var/last-thermal-shutdown.json"
+test ! -s "$tcg_root/run/poweroff"
+
+# Transient drop resets consecutive CRITICAL counter before confirmation.
+set_tcg_temps 35000 35000 35000 35000 35000
+run_tcg 20210
+grep -qx 'critical_streak=0' "$tcg_root/run/state"
+
+# Two consecutive CRITICAL cycles confirm, write shutdown record, and invoke poweroff.
+set_tcg_temps 52000 70000 35000 35000 35000
+run_tcg 20220
+grep -qx 'critical_streak=1' "$tcg_root/run/state"
+test ! -s "$tcg_root/run/poweroff"
+run_tcg 20230
+grep -qx 'tier=CRITICAL' "$tcg_root/run/state"
+grep -qx 'critical_streak=2' "$tcg_root/run/state"
+grep -qx 'inhibit-charge' "$tcg_root/psy/max77779-charger/charge_behaviour"
+test -s "$tcg_root/var/last-thermal-shutdown.json"
+grep -q '"tier":"CRITICAL"' "$tcg_root/var/last-thermal-shutdown.json"
+grep -q '"epoch":20230' "$tcg_root/var/last-thermal-shutdown.json"
+grep -qx 'poweroff' "$tcg_root/run/poweroff"
+
+# 6b. Post-thermal-shutdown 60s boot grace holds emergency limits and logs without
+#     powering off in the first minute after a previous thermal shutdown.
+: > "$tcg_root/run/poweroff"
+rm -f "$tcg_root/run/persist"
+printf '15.00 0.00\n' > "$tcg_root/proc/uptime"
+run_tcg 20240
+run_tcg 20250
+grep -qx 'tier=CRITICAL' "$tcg_root/run/state"
+grep -qx 'boot_grace=1' "$tcg_root/run/state"
+grep -qx 'critical_streak=2' "$tcg_root/run/state"
+grep -qx 'inhibit-charge' "$tcg_root/psy/max77779-charger/charge_behaviour"
+grep -qx '900000' "$tcg_root/cpufreq/policy7/scaling_max_freq"
+grep -qx '198000000' "$tcg_root/devfreq/34f00000.gpu/max_freq"
+grep -q 'CRITICAL held off by 60s post-thermal-shutdown boot grace' "$tcg_root/run/log"
+test ! -s "$tcg_root/run/poweroff"
+
+# Once >60s uptime and >60s elapsed, persistent CRITICAL triggers shutdown cleanly.
+printf '65.00 0.00\n' > "$tcg_root/proc/uptime"
+run_tcg 20300
+grep -qx 'boot_grace=0' "$tcg_root/run/state"
+grep -qx 'poweroff' "$tcg_root/run/poweroff"
+rm -f "$tcg_root/proc/uptime" "$tcg_root/var/last-thermal-shutdown.json"
+
+rm -f "$tcg_root/run/persist"
+printf '50\n' > "$tcg_root/psy/max77779-battery/capacity"
+set_tcg_temps 27000 33000 28000 53000 45000
+run_tcg 30000
+grep -qx 'usbc_alert=1' "$tcg_root/run/state"
+grep -qx '0' "$tcg_root/psy/max77779-charger/input_current_limit"
+grep -qx 'inhibit-charge' "$tcg_root/psy/max77779-charger/charge_behaviour"
+grep -qx '7' "$tcg_root/thermal/cooling_device0/cur_state"
+
+set_tcg_temps 27000 33000 28000 48000 45000
+run_tcg 30010
+grep -qx 'usbc_alert=1' "$tcg_root/run/state"
+run_tcg 30040
+grep -qx 'usbc_alert=1' "$tcg_root/run/state"
+run_tcg 30070
+grep -qx 'usbc_alert=0' "$tcg_root/run/state"
+grep -qx 'tier=WARM' "$tcg_root/run/state"
+grep -qx 'auto' "$tcg_root/psy/max77779-charger/charge_behaviour"
+grep -qx '500000' "$tcg_root/psy/max77779-charger/input_current_limit"
+grep -qx '7' "$tcg_root/thermal/cooling_device0/cur_state"
+
+set_tcg_temps 27000 33000 28000 32000 32000
+run_tcg 30080
+run_tcg 30090
+grep -qx 'tier=STEADY' "$tcg_root/run/state"
+grep -qx 'auto' "$tcg_root/psy/max77779-charger/charge_behaviour"
+grep -qx '1500000' "$tcg_root/psy/max77779-charger/input_current_limit"
+grep -qx '7' "$tcg_root/thermal/cooling_device0/cur_state"
+
+rm -f "$tcg_root/run/persist"
+printf '%s\n' '-274000' > "$tcg_root/thermal/thermal_zone0/temp"
+printf '35000\n' > "$tcg_root/thermal/thermal_zone1/temp"
+rm -f "$tcg_root/thermal/thermal_zone9/temp"
+run_tcg 40000
+grep -qx 'tier=WARM' "$tcg_root/run/state"
+grep -qx 'inhibit-charge' "$tcg_root/psy/max77779-charger/charge_behaviour"
+grep -qx '500000' "$tcg_root/psy/max77779-charger/input_current_limit"
+grep -qx '7' "$tcg_root/thermal/cooling_device0/cur_state"
+
+echo "ok - omamobile-device-rango laguna-graphics-start, uwsm env.d, chromium-flags.conf, reboot-to, bluetooth coex/addr, and thermal-charger-guard"
+
+fail() { echo "not ok - $*" >&2; exit 1; }
+
+# lacks PATTERN FILE: the file was read and has no such line; a failed read
+# is not that
+lacks() { local rc=0; grep -Eq -- "$1" "$2" || rc=$?; [[ $rc == 1 ]]; }
+printf 'x\n' > "$tmp/lacks"
+lacks '^y$' "$tmp/lacks" || fail "lacks: a line that isn't there"
+if lacks '^x$' "$tmp/lacks"; then fail "lacks: a line that is there"; fi
+if lacks '^x$' "$tmp/lacks-missing" 2>/dev/null; then fail "lacks: a file that can't be read"; fi
+
+grep -qx 'provides=(omamobile-device omamobile-modem-policy omamobile-sitd-policy)' "$pkg_dir/PKGBUILD" \
+  || { echo "not ok - rango package provides the modem and SIT policy capabilities" >&2; exit 1; }
+lacks 'systemctl (enable|start).*omamobile-(modem|sit)' "$pkg_dir/install" \
+  || { echo "not ok - Rango must not start/enable the modem or SIT" >&2; exit 1; }
+sitd_policy=$tmp/stage/usr/lib/systemd/system/omamobile-sitd.service.d/10-device-modem.conf
+[[ -f $sitd_policy ]] || fail "the Rango sitd policy is staged"
+grep -qx 'Requisite=omamobile-modem.service' "$sitd_policy" || fail "sitd refuses unless the modem was started separately"
+grep -qx 'After=omamobile-modem.service' "$sitd_policy" || fail "sitd waits for the attended modem unit"
+lacks '^Requires=omamobile-modem.service$' "$sitd_policy" || fail "sitd cannot pull in a one-shot modem start"
+grep -qx 'ExecStartPre=/usr/lib/omamobile-vendor/omamobile-modem-cp wait-online 120' \
+  "$tmp/stage/usr/lib/systemd/system/omamobile-sitd.service.d/20-cp-online.conf" \
+  || fail "sitd waits for CP ONLINE after the modem unit"
+grep -qx 'ConditionPathExists=/dev/umts_ipc0' \
+  "$tmp/stage/usr/lib/systemd/system/omamobile-sit-data.service.d/20-cp-online.conf" \
+  || fail "cellular data fallback is skipped without CP ports"
+defaults=$tmp/stage/usr/lib/omamobile/modem-sit.conf.d/50-rango.conf
+[[ -f $defaults ]] || fail "Rango SIT defaults are staged"
+python3 - "$defaults" <<'PY'
+import configparser,sys
+p=configparser.ConfigParser(interpolation=None); p.read(sys.argv[1])
+assert p.get('audio','card') == 'none'
+assert p.get('control','follow_screen') == 'no'
+PY
+for unit in omamobile-sitd.service omamobile-sit-data.service omamobile-modem.service omamobile-modem-boot.target; do
+  # -L as well: systemd follows the link's name, a dangling one counts
+  for link in "$tmp/stage/usr/lib/systemd/system/multi-user.target".{wants,requires}/"$unit"; do
+    [[ ! -e $link && ! -L $link ]] || fail "Rango policy does not enable $unit"
+  done
+done
+for module in cpif shm_ipc; do
+  grep -qx "blacklist $module" "$tmp/stage/usr/lib/modprobe.d/omamobile-rango-modem.conf" \
+    || fail "only the modem's start loads $module"
+done
+for conf in "$tmp/stage/usr/lib/modules-load.d/"*; do
+  lacks '^[[:space:]]*(cpif|shm[-_]ipc)[[:space:]]*$' "$conf" || fail "the modem's drivers must not load at boot ($conf)"
+done
+echo 'ok - Rango modem and SIT policy: an explicit start, no drivers at boot, no call audio route'

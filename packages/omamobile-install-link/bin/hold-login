@@ -7,8 +7,10 @@
 #   - the link ended (its `done`), or the marker is gone
 #   - the daemon has not been running for 15 polls in a row (30 s):
 #     stopped, failed, or never started. A restart that systemd has queued
-#     (auto-restart) counts as running. A phone whose link cannot run is
-#     never left without a login screen for it
+#     (auto-restart) counts as running, and so does a first start that is
+#     still queued: the link waits for all of multi-user.target, this unit
+#     doesn't. A phone whose link cannot run is never left without a login
+#     screen for it
 # At stage firstboot-failed first boot has no `done`, so the screen stays
 # held: the code stays on the first-start screen (§2.2, §17 P3).
 #
@@ -29,8 +31,9 @@ while :; do
   if [[ -e $R/var/lib/omamobile/install-link/done ]]; then say "the link has ended"; exit 0; fi
   state=$("$systemctl" show -P ActiveState "$unit" 2>/dev/null) || state=unknown
   sub=$("$systemctl" show -P SubState "$unit" 2>/dev/null) || sub=unknown
-  case $state/$sub in
-    active/* | activating/* | reloading/* | */auto-restart) gone=0 ;;
+  job=$("$systemctl" show -P Job "$unit" 2>/dev/null) || job=
+  case $state/$sub/${job:-0} in
+    active/* | activating/* | reloading/* | */auto-restart/* | */*/[1-9]*) gone=0 ;;
     *) gone=$((gone + 1)) ;;
   esac
   if ((gone >= gone_polls)); then say "the link's daemon is not running ($state, $sub): the login screen may come"; exit 0; fi

@@ -36,6 +36,8 @@ with tempfile.TemporaryDirectory(prefix='omamobile-migration-holds-') as tmp:
     runner.write_text(
         '#!/bin/bash\nset -eu\n'
         f'touch "{marker}"\n'
+        # Without it the real one (patch 0052) would hand over again, forever
+        '[ "${OMAMOBILE_UPDATE:-}" = 1 ] || { echo NOT-MARKED >&2; exit 91; }\n'
         'for name in ' + ' '.join(NAMED + SEMANTIC) + '; do\n'
         '  test -f "$HOME/.local/state/omarchy/migrations/$name.sh" || '
         '{ echo "UNHELD:$name" >&2; exit 90; }\n'
@@ -63,6 +65,7 @@ with tempfile.TemporaryDirectory(prefix='omamobile-migration-holds-') as tmp:
             OMAMOBILE_PACMAN_CONF=str(conf),
             OMAMOBILE_HOLD_MIGRATIONS=flag,
         )
+        env.pop('OMAMOBILE_UPDATE', None)
         result = subprocess.run(
             ['bash', str(PACKAGE / 'lib/update-bin/omarchy-migrate')],
             env=env, capture_output=True, text=True, check=True,

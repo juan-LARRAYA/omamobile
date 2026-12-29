@@ -197,6 +197,17 @@ Item {
       compare(fakeDrawer.begins, 0, "neither is a drawer swipe")
     }
 
+    function test_tap_with_small_upward_drift_launches_tile() {
+      var t = touchEvent(view)
+      t.press(0, view, tile.x, tile.y).commit()
+      wait(16)
+      view.now += 16
+      t.move(0, view, tile.x, tile.y - 6).commit()
+      t.release(0, view, tile.x, tile.y - 6).commit()
+      tryCompare(homeStub, "launched", ["app0"], 1000, "a tap drifting 6 px up still launches the tile")
+      compare(fakeDrawer.begins, 0, "and does not start the drawer swipe")
+    }
+
     function test_sideways_swipe_turns_the_page() {
       swipeFinger(Qt.point(350, 300), -300, -40, 12, 20, 0)
       compare(fakeDrawer.begins, 0, "a mostly sideways swipe is not the drawer's")

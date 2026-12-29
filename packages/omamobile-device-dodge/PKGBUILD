@@ -5,7 +5,7 @@ pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
 pkgdesc="Omamobile support for the OnePlus 13 (dodge): reboot-to-fastboot and USB networking"
 arch=(aarch64)
-url="https://github.com/derekross/omamobile"
+url="https://github.com/omamobile/omamobile"
 license=(MIT)
 depends=(bash systemd)
 

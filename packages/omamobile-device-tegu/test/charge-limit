@@ -47,3 +47,17 @@ echo abc > "$file"; echo inhibit-charge > "$b"; echo 90 > "$c"
 "$script" >/dev/null 2>&1 && fail "abc was accepted"
 [[ $(cat "$b") == auto ]] || fail "a bad file left charging inhibited"
 echo 'ok - charge-limit: charge_behaviour holds charging off from the limit to 5 below'
+
+# A driver with both: a reset while the limit held leaves an inhibit, which
+# the threshold doesn't lift.
+held='auto [inhibit-charge] force-discharge'; free='[auto] inhibit-charge force-discharge'
+echo 80 > "$file"; echo 100 > "$threshold"; echo "$held" > "$b"
+"$script" >/dev/null || fail "a held charger with a threshold is an error"
+[[ $(cat "$b") == auto && $(cat "$threshold") == 80 ]] || fail "an inhibit left by a reset stayed with a limit of 80"
+echo "$free" > "$b"
+"$script" >/dev/null || fail "a free charger with a threshold is an error"
+[[ $(cat "$b") == "$free" ]] || fail "charge_behaviour was written without an inhibit"
+rm -f "$file"; echo "$held" > "$b"
+"$script" >/dev/null || fail "no file with a threshold is an error"
+[[ $(cat "$b") == auto && $(cat "$threshold") == 100 ]] || fail "without a file the inhibit or the old limit stayed"
+echo 'ok - charge-limit: with a threshold, an inhibit left by a reset is lifted'

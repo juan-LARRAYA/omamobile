@@ -78,8 +78,22 @@ if [[ -f ../omamobile-device-cheetah/src/reboot-to.c ]]; then
     cmp -s "$f" "../omamobile-device-cheetah/$f" || fail "$f drifted from the cheetah package"
   done
   pass "the AoC files match the cheetah package"
+  # The modem's policy is the 7 Pro's (the same S5300 and CPIF): only the
+  # guarded start loads the link driver and CPIF; sitd needs the modem's unit
+  # and waits for the CP to be ONLINE.
+  for f in vendor/modprobe.d/omamobile-modem.conf vendor/modprobe.d/omamobile-cpif.conf \
+           vendor/systemd/system/omamobile-sitd.service.d/10-device-modem.conf \
+           vendor/systemd/system/omamobile-sitd.service.d/20-cp-online.conf; do
+    cmp -s "$f" "../omamobile-device-cheetah/$f" || fail "$f drifted from the cheetah package"
+  done
+  diff <(grep -v '^#' vendor/omamobile/modem-sit.conf.d/50-panther.conf | grep .) \
+       <(grep -v '^#' ../omamobile-device-cheetah/vendor/omamobile/modem-sit.conf.d/50-cheetah.conf | grep .) >/dev/null \
+    || fail "the modem-sit defaults drifted from the cheetah package"
+  pass "the modem and SIT policy files match the cheetah package"
 fi
 grep -q 'omamobile-keyring' PKGBUILD || fail "pacman needs omamobile-keyring"
+grep -Eq '^provides=.*\bomamobile-modem-policy\b.*\bomamobile-sitd-policy\b' PKGBUILD \
+  || fail "the package provides the modem and SIT policies"
 grep -q '^install=omamobile-device-panther.install$' PKGBUILD \
   || fail "the pacman install script is not named"
 [[ -f etc/omamobile-mirrorlist && -f omamobile-device-panther.install ]] \
@@ -126,6 +140,14 @@ for f in usr/bin/reboot-to \
          usr/bin/omamobile-sleep \
          usr/bin/omamobile-aoc-start usr/lib/systemd/system/omamobile-aoc.service \
          usr/lib/modprobe.d/omamobile-aoc.conf \
+         usr/bin/omamobile-bt-addr \
+         usr/lib/systemd/system/omamobile-bt-addr@.service \
+         usr/lib/udev/rules.d/80-omamobile-bt-addr.rules \
+         usr/lib/modprobe.d/omamobile-bluetooth.conf \
+         usr/lib/modprobe.d/omamobile-modem.conf usr/lib/modprobe.d/omamobile-cpif.conf \
+         usr/lib/systemd/system/omamobile-sitd.service.d/10-device-modem.conf \
+         usr/lib/systemd/system/omamobile-sitd.service.d/20-cp-online.conf \
+         usr/lib/omamobile/modem-sit.conf.d/50-panther.conf \
          etc/pacman.d/omamobile-mirrorlist; do
   [[ -f $tmp/root/$f ]] || fail "install stages $f"
 done
@@ -133,6 +155,31 @@ done
   || fail "the AoC starts at boot through a vendor wants link"
 grep -qx 'blacklist aoc_core' "$tmp/root/usr/lib/modprobe.d/omamobile-aoc.conf" \
   || fail "the AoC modules never autoload"
+# Bluetooth: the firmware download needs the option, and the address unit is
+# started by udev for the controller that appears, never by a wants link.
+grep -qx 'options btbcm patchram_nowait=1' \
+  "$tmp/root/usr/lib/modprobe.d/omamobile-bluetooth.conf" \
+  || fail "the BCM4389 streams its firmware patch"
+grep -q 'ENV{DEVTYPE}=="host", DRIVERS=="hci_uart_bcm".*omamobile-bt-addr@%k.service' \
+  "$tmp/root/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules" \
+  || fail "udev gives the BCM4389 controller, and only the controller, its address"
+[[ ! -e $tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-bt-addr@.service ]] \
+  || fail "the address unit is not enabled at boot"
+[[ -x $tmp/root/usr/bin/omamobile-bt-addr ]] || fail "omamobile-bt-addr is executable"
+# The Bluetooth side is the Pixel 7 Pro's, byte for byte: the same chip on the
+# same UART. Whoever fixes one copy has to fix the other, so say so here rather
+# than let them drift. Skipped outside the repository, where cheetah's package
+# is not beside ours. (The script cd'd to the package directory at the top.)
+cheetah=$(cd ../omamobile-device-cheetah 2>/dev/null && pwd || true)
+if [[ -n $cheetah ]]; then
+  for f in bin/omamobile-bt-addr \
+           vendor/systemd/system/omamobile-bt-addr@.service \
+           vendor/udev/rules.d/80-omamobile-bt-addr.rules \
+           vendor/modprobe.d/omamobile-bluetooth.conf; do
+    cmp -s "$f" "$cheetah/$f" \
+      || fail "$f differs from the Pixel 7 Pro's copy (fix both, or say here why they differ)"
+  done
+fi
 grep -q 'KERNEL=="sda", MODE="0000"' "$tmp/root/usr/lib/udev/rules.d/10-omamobile-storage.rules" \
   || fail "the whole-disk node is made inaccessible"
 grep -q 'ID_PART_ENTRY_NAME}!="userdata"' "$tmp/root/usr/lib/udev/rules.d/10-omamobile-storage.rules" \

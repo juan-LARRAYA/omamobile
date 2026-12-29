@@ -148,8 +148,8 @@ after=$(unit_key "$link_unit" After)
 [[ $(unit_key "$link_unit" Restart) == on-failure && $(unit_key "$link_unit" RuntimeDirectoryPreserve) == yes ]] ||
   fail "the link's unit: started again after a crash, its tmpfs marks kept across restarts (§18 E3, E4)"
 grep -q '^WantedBy=\|^\[Install\]' "$link_unit" && fail "the link's unit has no [Install]: its vendor wants link is graphical.target's"
-[[ $(unit_key "$hold" Before) == display-manager.service && $(unit_key "$hold" After) == omamobile-install-link.service ]] ||
-  fail "the hold: After= the link, Before=display-manager.service (§3.3)"
+[[ $(unit_key "$hold" Before) == display-manager.service && -z $(unit_key "$hold" After) ]] ||
+  fail "the hold: Before=display-manager.service (§3.3), and After= nothing: After= the link puts the login screen behind multi-user.target on every phone"
 [[ $(unit_key "$hold" ConditionPathExists | tr '\n' ' ') == "/etc/omamobile/install-link !/var/lib/omamobile/firstboot/done " ]] ||
   fail "the hold: only with the marker and while first boot has made no account"
 [[ $(unit_key "$agent" ConditionPathExists | tr '\n' ' ') == "|/etc/omamobile/install-link |/var/lib/omamobile/install-link/done " ]] ||
@@ -230,7 +230,7 @@ mkdir -p "$R/etc/omamobile" "$R/var/lib/omamobile/firstboot" "$R/var/lib/omamobi
 cat > "$t/systemctl" <<'EOF'
 #!/bin/bash
 # systemctl show -P PROP UNIT
-case $3 in ActiveState) cat "$HOLD_STATE";; SubState) cat "$HOLD_SUB";; esac
+case $3 in ActiveState) cat "$HOLD_STATE";; SubState) cat "$HOLD_SUB";; Job) cat "$HOLD_STATE.job" 2>/dev/null;; esac
 EOF
 chmod +x "$t/systemctl"
 hold() { OMAMOBILE_LINK_ROOT=$R HOLD_SYSTEMCTL=$t/systemctl HOLD_STATE=$t/active HOLD_SUB=$t/sub HOLD_POLL_S=0.1 HOLD_GONE_POLLS=5 \
@@ -242,6 +242,10 @@ echo failed > "$t/active"; echo auto-restart > "$t/sub"
 hold 1 && fail "a daemon about to be started again counts as running"
 echo failed > "$t/active"; echo failed > "$t/sub"
 hold 3 || fail "a daemon that is not running lets the login screen come"
+echo inactive > "$t/active"; echo dead > "$t/sub"; echo 317 > "$t/active.job"
+hold 1 && fail "a link still queued behind multi-user.target counts as running"
+echo 0 > "$t/active.job"; hold 3 || fail "no job queued and not running lets the login screen come"
+rm "$t/active.job"
 echo active > "$t/active"; echo running > "$t/sub"
 : > "$R/var/lib/omamobile/firstboot/done"; hold 3 || fail "first boot's done lets the login screen come"
 rm "$R/var/lib/omamobile/firstboot/done"

@@ -3,8 +3,8 @@
 
 Status (2026-10-29): boots native Arch / Omarchy on SM8750 from slot B's
 `boot` partition. Companion kernel in the contributor fork:
-[`mrlund/linux-omarchy-mobile` tag `dodge-v3-20261101`](https://github.com/mrlund/linux-omarchy-mobile/tree/dodge-v3-20261101)
-(`6cc4b65df980`; review history [kernel #115](https://github.com/derekross/linux-omamobile/pull/115), closed).
+[`mrlund/linux-omamobile` tag `dodge-v4-20261220`](https://github.com/mrlund/linux-omamobile/tree/dodge-v4-20261220)
+(`367831f0d548`; M1 bring-up originally recorded on `dodge-v3-20261101` / `6cc4b65df980`; review history [kernel #115](https://github.com/omamobile/linux-omamobile/pull/115), closed).
 This document is the CONTRIBUTING §5 / §6 first-light **record** of how this
 phone was installed. It is not a procedure for other owners: the guarded
 inactive-slot installer and firmware-match helper are deferred to a later PR.
@@ -12,11 +12,11 @@ inactive-slot installer and firmware-match helper are deferred to a later PR.
 ## 1. Sources
 
 - **Kernel base:** `omamobile` on
-  [derekross/linux-omamobile](https://github.com/derekross/linux-omamobile).
-- **SoC / board series (fork):** tag [`dodge-v3-20261101`](https://github.com/mrlund/linux-omarchy-mobile/tree/dodge-v3-20261101) on
-  [mrlund/linux-omarchy-mobile](https://github.com/mrlund/linux-omarchy-mobile) (`6cc4b65df980`; subsystem-split; gpu2 + IPA).
+  [omamobile/linux-omamobile](https://github.com/omamobile/linux-omamobile).
+- **SoC / board series (fork):** tag [`dodge-v4-20261220`](https://github.com/mrlund/linux-omamobile/tree/dodge-v4-20261220) on
+  [mrlund/linux-omamobile](https://github.com/mrlund/linux-omamobile) (`367831f0d548`; s2idle + Oplus charging + IPA v5.5/qrtr + IPsec/VoLTE; M1 originally recorded on `dodge-v3-20261101` / `6cc4b65df980`).
   Same model as Pixel 4 XL's companion sources. Closed review:
-  [kernel #115](https://github.com/derekross/linux-omamobile/pull/115).
+  [kernel #115](https://github.com/omamobile/linux-omamobile/pull/115).
 - **Device tree:** `arch/arm64/boot/dts/qcom/sm8750-oneplus-dodge.dts`
   (`compatible = "oneplus,dodge", …`).
 - **Userspace:** `device/dodge/` and `packages/omamobile-device-dodge` in this

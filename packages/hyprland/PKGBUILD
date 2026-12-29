@@ -19,7 +19,7 @@
 #    frame in as Android does (283 ms, 383 for a half turn, the old frame
 #    fading out over it on Android's alpha-out curve).
 #    Only with OMAMOBILE_ROTATION_HOLD=1 in Hyprland's environment, which
-#    device-panther sets; other phones rotate as before.
+#    device-panther and device-husky set; other phones rotate as before.
 #  - pkgrel 3.2: the higher of Omarchy's (0.57.0-2) and Arch Linux ARM's
 #    (0.57.0-3) release plus .1, so it sorts above both, and .2 for the
 #    rotation hold (3.1 is published); [omamobile] comes before [omarchy] and

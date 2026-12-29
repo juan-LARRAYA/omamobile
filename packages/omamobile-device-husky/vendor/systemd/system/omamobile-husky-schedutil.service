@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+# Fewer idle CPU frequency changes: schedutil rate_limit_us=10000 (omamobile-husky-schedutil).
+# Started by omamobile-husky-schedutil.timer 30 s and 120 s after boot, since cpufreq policies can
+# come up after systemd-modules-load. Logs how many files it set; none is not an error.
+[Unit]
+Description=Set schedutil rate_limit_us on every CPU policy
+After=systemd-modules-load.service
+ConditionPathExists=/sys/devices/system/cpu/cpufreq
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/omamobile-husky-schedutil

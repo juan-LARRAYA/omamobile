@@ -21,9 +21,13 @@ Item {
   readonly property bool full: present && battery.state === UPowerDeviceState.FullyCharged
   readonly property real seconds: charging ? battery.timeToFull : discharging ? battery.timeToEmpty : 0
 
+  // "" when there is no time to show. That includes 100 hours and more: on a
+  // cable that covers nearly all of the phone's use, UPower divides the energy
+  // left by almost nothing ("823 h 59 min left").
   function duration(s) {
     if (!s || s <= 0) return ""
-    var h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60)
+    var minutes = Math.round(s / 60), h = Math.floor(minutes / 60), m = minutes % 60
+    if (h >= 100) return ""
     return h > 0 ? h + " h " + m + " min" : m + " min"
   }
 

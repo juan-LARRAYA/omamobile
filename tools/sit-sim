@@ -25,14 +25,17 @@ fictional 555-01xx ones, addresses are from the documentation ranges.
   tools/sit-sim --ipc PATH --router PATH [--transcript FILE] [--search-polls N]
                 [--incoming-sms] [--no-sim] [--reject-setup CAUSE]
                 [--no-ims-registration] [--unconfirmed-hangup] [--control PATH]
-                [--imsi-plmn MCCMNC] [--no-imsi]
+                [--imsi-plmn MCCMNC] [--no-imsi] [--refuse-sms-ack ERROR] [--lte-ca]
 
 GET_IMSI answers a home network code (--imsi-plmn, default the test
 network 00101) and a made-up subscriber part; --no-imsi refuses it.
 
+--lte-ca reports LTE as RAT 20 (carrier aggregation) instead of 14.
+
 --no-ims-registration accepts ADD_PDN_INFO but never registers IMS (a
 carrier whose IMS values differ). --unconfirmed-hangup acknowledges hangup
 requests but leaves the call active and never sends a release indication.
+--refuse-sms-ack answers the acknowledgement of an incoming SMS with ERROR.
 --control PATH is a datagram socket for tests: "ring" (an incoming IMS call),
 "remote-hangup" (the far end ends the current call), "sms" (one text
 message), "wap-push" (one MMS notification: an 8-bit SMS to port 2948).
@@ -156,7 +159,12 @@ class Sim:
     def ok(self, mid, token, p):
         self.respond(mid, token)
 
-    r_0613 = r_0625 = r_0d39 = r_0d07 = r_0d1d = r_0102 = r_0902 = r_0928 = ok
+    r_0613 = r_0625 = r_0d39 = r_0d07 = r_0902 = r_0928 = ok
+
+    def r_0d1d(self, mid, token, p):            # AIMS_SEND_SMS_ACK
+        self.respond(mid, token, self.a.refuse_sms_ack)
+
+    r_0102 = r_0d1d                             # the CS one
 
     def r_0603(self, mid, token, p):            # SET_INITIAL_ATTACH_APN
         self.log(event='initial_attach', apn=p[4:0xd9 - 12].split(b'\0')[0].decode('ascii', 'replace'))
@@ -190,7 +198,7 @@ class Sim:
         if self.radio == 1:
             self.polls += 1
         reg = 1 if self.registered() else (2 if self.radio == 1 else 0)
-        rat = (21 if self.nr_mode else 14) if reg == 1 else 0
+        rat = (21 if self.nr_mode else 20 if self.a.lte_ca else 14) if reg == 1 else 0
         payload = bytearray(0x36 - 12)
         payload[0], payload[3] = reg, rat
         self.respond(mid, token, 0, bytes(payload))
@@ -236,7 +244,7 @@ class Sim:
     def r_0600(self, mid, token, p):            # SETUP_DATA_CALL
         cid, apn = p[0], p[4:0xd9 - 12].split(b'\0')[0].decode()
         # psi: the PDU session ID at 0xf6, 0 when the modem is to pick it.
-        self.log(event='setup_data_call', cid=cid, apn=apn, ip=p[0xda - 12],
+        self.log(event='setup_data_call', cid=cid, rat=p[1], apn=apn, ip=p[0xda - 12],
                  psi=struct.unpack_from('<i', p, 0xf6 - 12)[0])
         if not self.registered():
             return self.respond(mid, token, 9)
@@ -367,8 +375,10 @@ def main():
     p.add_argument('--no-sim', action='store_true')
     p.add_argument('--reject-setup', type=int, default=0)
     p.add_argument('--no-ims-registration', action='store_true')
+    p.add_argument('--lte-ca', action='store_true')
     p.add_argument('--unconfirmed-hangup', action='store_true')
     p.add_argument('--control')
+    p.add_argument('--refuse-sms-ack', type=int, default=0)
     p.add_argument('--imsi-plmn', default='00101')
     p.add_argument('--no-imsi', action='store_true')
     p.add_argument('-v', '--verbose', action='store_true')

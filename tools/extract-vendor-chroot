@@ -195,7 +195,8 @@ Usage: extract-vendor-chroot -p PROFILE [-d DEVICE] [-o OUTDIR] [-w WORKDIR] [-f
   -o DIR   output directory (default: ./out/vendor-chroot-PROFILE)
   -w DIR   scratch directory for vendor.img and system.img, about 2.5 GB
            (default: a temp dir in \$TMPDIR)
-  -d DEV   cheetah (default), raven (gnss and modem so far), husky
+  -d DEV   cheetah (default), raven (gnss and modem so far), lynx (gnss and modem
+           so far), panther (modem so far), husky
            (gnss so far; device/husky/GNSS-PLAN.md), tegu
            (gnss-slsi and modem so far) or stallion (modem, modem-svc and
            gnss-slsi so far)
@@ -232,13 +233,18 @@ shift $((OPTIND - 1))
 case $DEVICE in
   cheetah) ;;
   raven) [[ $PROFILE == gnss || $PROFILE == modem ]] || die "raven: gnss and modem profiles only so far" ;;
+  # The 7a (lynx): the gnss and modem profiles only so far (device/lynx/NOTES.md).
+  lynx) [[ $PROFILE == modem || $PROFILE == gnss ]] || die "lynx: the modem and gnss profiles only so far" ;;
+  # The Pixel 7 (panther): the modem profile only so far; its stock modem
+  # description is the 7 Pro's (device/panther/MODEM-PLAN.md).
+  panther) [[ $PROFILE == modem ]] || die "panther: the modem profile only so far" ;;
   # The 8 Pro's vendor image (CP4A.261105.040.A1) has the lhd, gpsd,
   # SensorHub.patch and etc/gnss files the gnss profile copies (no
   # extraction run yet); its modem is not packaged yet.
   husky) [[ $PROFILE == gnss ]] || die "husky: the gnss profile only so far" ;;
   tegu) [[ $PROFILE == gnss-slsi || $PROFILE == modem ]] || die "tegu: gnss-slsi and modem profiles only so far" ;;
   stallion) [[ $PROFILE == modem || $PROFILE == modem-svc || $PROFILE == gnss-slsi ]] || die "stallion: the modem, modem-svc and gnss-slsi profiles only so far" ;;
-  *) die "unknown device $DEVICE (cheetah, raven, husky, tegu or stallion)" ;;
+  *) die "unknown device $DEVICE (cheetah, raven, lynx, panther, husky, tegu or stallion)" ;;
 esac
 profile_lists "$PROFILE"
 [[ -n $OUT ]] || OUT="./out/vendor-chroot-$PROFILE"

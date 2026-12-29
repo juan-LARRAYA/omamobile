@@ -15,12 +15,16 @@ install -Dm644 vendor/systemd/network/20-usb-gadget.network \
   "$destination/usr/lib/systemd/network/20-usb-gadget.network"
 install -Dm644 vendor/systemd/logind.conf.d/10-omamobile-power-key.conf \
   "$destination/usr/lib/systemd/logind.conf.d/10-omamobile-power-key.conf"
+install -Dm644 vendor/environment.d/40-omamobile-rotation.conf \
+  "$destination/usr/lib/environment.d/40-omamobile-rotation.conf"
 install -Dm644 vendor/NetworkManager/conf.d/10-omamobile-usb.conf \
   "$destination/usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf"
 install -Dm644 vendor/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf \
   "$destination/etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf"
 install -Dm644 vendor/systemd/sleep.conf.d/10-omamobile.conf \
   "$destination/usr/lib/systemd/sleep.conf.d/10-omamobile.conf"
+install -Dm644 vendor/systemd/system/service.d/10-omamobile-husky-sleep-watchdog.conf \
+  "$destination/usr/lib/systemd/system/service.d/10-omamobile-husky-sleep-watchdog.conf"
 install -Dm755 vendor/systemd/system-sleep/omamobile-husky-nfc \
   "$destination/usr/lib/systemd/system-sleep/omamobile-husky-nfc"
 install -Dm644 vendor/modprobe.d/omamobile-husky-clk-acpm.conf \
@@ -48,6 +52,11 @@ install -Dm644 vendor/systemd/system/omamobile-bt-addr@.service \
   "$destination/usr/lib/systemd/system/omamobile-bt-addr@.service"
 install -Dm644 vendor/udev/rules.d/80-omamobile-bt-addr.rules \
   "$destination/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules"
+install -Dm755 bin/omamobile-wlan-mac "$destination/usr/bin/omamobile-wlan-mac"
+install -Dm644 vendor/udev/rules.d/80-omamobile-wlan-mac.rules \
+  "$destination/usr/lib/udev/rules.d/80-omamobile-wlan-mac.rules"
+install -Dm644 vendor/udev/rules.d/80-omamobile-husky-sensors.rules \
+  "$destination/usr/lib/udev/rules.d/80-omamobile-husky-sensors.rules"
 install -Dm644 vendor/systemd/system/plymouth-quit.service.d/10-omamobile-retain-splash.conf \
   "$destination/usr/lib/systemd/system/plymouth-quit.service.d/10-omamobile-retain-splash.conf"
 for f in vendor/plymouth/themes/omarchy-trace/*; do
@@ -78,6 +87,33 @@ install -Dm644 vendor/udev/rules.d/75-omamobile-charge-limit.rules \
   "$destination/usr/lib/udev/rules.d/75-omamobile-charge-limit.rules"
 install -Dm644 vendor/systemd/system/omamobile-charge-limit-apply.service \
   "$destination/usr/lib/systemd/system/omamobile-charge-limit-apply.service"
+# bt-addr@ retries when hci0 is not powered on yet (5 s apart, at most 5 in 5 minutes).
+install -Dm644 vendor/systemd/system/omamobile-bt-addr@.service.d/10-retry.conf \
+  "$destination/usr/lib/systemd/system/omamobile-bt-addr@.service.d/10-retry.conf"
+# Staged boot: sensor-proxy waits for speaker-cal, cal is capped at 50 s, NFC
+# and torch load 10 s after boot instead of in the udev rush.
+install -Dm644 vendor/systemd/system/omamobile-sensor-proxy.service.d/10-after-speaker-cal.conf \
+  "$destination/usr/lib/systemd/system/omamobile-sensor-proxy.service.d/10-after-speaker-cal.conf"
+install -Dm644 vendor/systemd/system/omamobile-husky-speaker-cal.service.d/10-timeout-cap.conf \
+  "$destination/usr/lib/systemd/system/omamobile-husky-speaker-cal.service.d/10-timeout-cap.conf"
+install -Dm644 vendor/modprobe.d/omamobile-late-devices.conf \
+  "$destination/usr/lib/modprobe.d/omamobile-late-devices.conf"
+install -Dm644 vendor/systemd/system/omamobile-late-devices.service \
+  "$destination/usr/lib/systemd/system/omamobile-late-devices.service"
+install -Dm644 vendor/systemd/system/omamobile-late-devices.timer \
+  "$destination/usr/lib/systemd/system/omamobile-late-devices.timer"
+install -d "$destination/usr/lib/systemd/system/timers.target.wants"
+ln -sfn ../omamobile-late-devices.timer \
+  "$destination/usr/lib/systemd/system/timers.target.wants/omamobile-late-devices.timer"
+# schedutil rate_limit_us=10000 on every policy, 30 s and 120 s after boot.
+install -Dm755 bin/omamobile-husky-schedutil "$destination/usr/bin/omamobile-husky-schedutil"
+install -Dm644 vendor/systemd/system/omamobile-husky-schedutil.service \
+  "$destination/usr/lib/systemd/system/omamobile-husky-schedutil.service"
+install -Dm644 vendor/systemd/system/omamobile-husky-schedutil.timer \
+  "$destination/usr/lib/systemd/system/omamobile-husky-schedutil.timer"
+install -d "$destination/usr/lib/systemd/system/timers.target.wants"
+ln -sfn ../omamobile-husky-schedutil.timer \
+  "$destination/usr/lib/systemd/system/timers.target.wants/omamobile-husky-schedutil.timer"
 install -Dm644 thermal.conf "$destination/usr/share/omamobile/thermal.conf"
 install -Dm755 bin/omamobile-husky-thermal "$destination/usr/bin/omamobile-husky-thermal"
 install -Dm644 vendor/systemd/system/omamobile-husky-thermal.service \
@@ -88,5 +124,20 @@ install -Dm644 device.conf \
   "$destination/usr/share/omamobile/device.conf"
 install -Dm644 etc/omamobile-mirrorlist \
   "$destination/etc/pacman.d/omamobile-mirrorlist"
+# The upower drop-in is not staged in /etc: omamobile-upower-critical copies
+# it there before upower starts, only on a kernel with linux-omamobile#262.
+install -Dm644 etc/upower-critical.conf \
+  "$destination/usr/share/omamobile/device-husky/upower-critical.conf"
+install -Dm755 bin/omamobile-upower-critical "$destination/usr/bin/omamobile-upower-critical"
+install -Dm644 vendor/systemd/system/omamobile-upower-critical.service \
+  "$destination/usr/lib/systemd/system/omamobile-upower-critical.service"
+install -d "$destination/usr/lib/systemd/system/upower.service.wants"
+ln -sfn ../omamobile-upower-critical.service \
+  "$destination/usr/lib/systemd/system/upower.service.wants/omamobile-upower-critical.service"
+install -Dm644 libalpm/90-omamobile-upower-critical.hook \
+  "$destination/usr/share/libalpm/hooks/90-omamobile-upower-critical.hook"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-husky/LICENSE"
 install -Dm644 version "$destination/usr/share/omamobile/device-husky/version"
+install -Dm644 hypr/screen-look.frag \
+  "$destination/usr/share/omamobile/device-husky/screen-look.frag"
+install -Dm644 hypr/device.lua "$destination/usr/share/omamobile/hypr/device.lua"

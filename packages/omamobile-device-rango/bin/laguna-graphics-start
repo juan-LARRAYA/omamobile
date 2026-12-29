@@ -1,0 +1,400 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Probe Laguna KMS/PowerVR/Zink/DRI readiness and emit/write user-session
+# graphics environment variables without running any compositor as root.
+set -euo pipefail
+
+write_env_path=${LAGUNA_GRAPHICS_ENV_FILE:-}
+print_env=${LAGUNA_SESSION_DRY_RUN:-}
+sync_env=${LAGUNA_SYNC_ENV_IN_DRY_RUN:-}
+
+while (($#)); do
+    case "$1" in
+        --write-env)
+            [[ -n ${2:-} ]] || { printf 'laguna-graphics-start: --write-env requires a path\n' >&2; exit 2; }
+            write_env_path=$2
+            shift 2
+            ;;
+        --write-env=*)
+            write_env_path=${1#*=}
+            [[ -n $write_env_path ]] || { printf 'laguna-graphics-start: --write-env requires a path\n' >&2; exit 2; }
+            shift
+            ;;
+        --print-env)
+            print_env=1
+            shift
+            ;;
+        --sync-env)
+            sync_env=1
+            shift
+            ;;
+        *)
+            printf 'laguna-graphics-start: unknown option %s\n' "$1" >&2
+            exit 2
+            ;;
+    esac
+done
+
+env_bootstrap=${LAGUNA_ENV_BOOTSTRAP:-/usr/share/omarchy/default/bash/env-bootstrap}
+if [[ -r $env_bootstrap ]]; then
+    export HOME="${HOME:-/root}"
+    # shellcheck source=/dev/null
+    . "$env_bootstrap"
+fi
+
+shopt -s nullglob
+dri_dev_dir=${LAGUNA_DRI_DEV_DIR:-/dev/dri}
+sys_drm_dir=${LAGUNA_SYS_DRM_DIR:-/sys/class/drm}
+dri_lib_dir=${LAGUNA_DRI_LIB_DIR:-/usr/lib/dri}
+state_dir=${LAGUNA_RENDER_STATE_DIR:-${XDG_RUNTIME_DIR:-/var/lib/omamobile}}
+fallback_stamp=$state_dir/laguna-hyprland-gpu-fallback
+
+kms_card=
+for card in "$dri_dev_dir"/card*; do
+    [[ -c $card || -n ${LAGUNA_ALLOW_FAKE_DRM:-} || -n ${LAGUNA_SESSION_DRY_RUN:-} || -n $write_env_path || -n $print_env ]] || continue
+    connectors=("$sys_drm_dir"/"${card##*/}"-*/status)
+    if ((${#connectors[@]})); then
+        kms_card=$card
+        break
+    fi
+done
+if [[ -z $kms_card ]]; then
+    printf '%s\n' 'laguna-graphics-start: no KMS card with connectors found' >&2
+    exit 1
+fi
+
+pvr_icd_has_library() {
+    local icd_json=$1
+    [[ -f $icd_json && -r $icd_json ]] || return 1
+    python3 - "$icd_json" <<'PY'
+import json
+import os
+import struct
+import sys
+
+icd_path = sys.argv[1]
+
+def reject_constant(token):
+    raise ValueError(f"invalid JSON constant: {token}")
+
+try:
+    with open(icd_path, "r", encoding="utf-8") as fh:
+        data = json.load(fh, parse_constant=reject_constant)
+except Exception:
+    sys.exit(1)
+
+if not isinstance(data, dict):
+    sys.exit(1)
+fmt_ver = data.get("file_format_version")
+if not isinstance(fmt_ver, str) or not fmt_ver.strip():
+    sys.exit(1)
+icd = data.get("ICD")
+if not isinstance(icd, dict):
+    sys.exit(1)
+api_ver = icd.get("api_version")
+if not isinstance(api_ver, str) or not api_ver.strip():
+    sys.exit(1)
+lib_path = icd.get("library_path")
+if (
+    not isinstance(lib_path, str)
+    or not lib_path
+    or "\x00" in lib_path
+    or lib_path.strip() != lib_path
+):
+    sys.exit(1)
+
+def is_valid_elf_shared_lib(path):
+    if not os.path.isfile(path) or not os.access(path, os.R_OK):
+        return False
+    try:
+        with open(path, "rb") as fh:
+            hdr = fh.read(64)
+    except OSError:
+        return False
+    if len(hdr) < 52 or hdr[:4] != b"\x7fELF":
+        return False
+    ei_class = hdr[4]
+    ei_data = hdr[5]
+    if ei_class == 2 and len(hdr) < 64:
+        return False
+    if ei_class not in (1, 2) or ei_data not in (1, 2):
+        return False
+    endian = "<" if ei_data == 1 else ">"
+    e_type = struct.unpack(endian + "H", hdr[16:18])[0]
+    return e_type == 3  # ET_DYN
+
+if os.path.isabs(lib_path):
+    sys.exit(0 if is_valid_elf_shared_lib(lib_path) else 1)
+
+if "/" in lib_path:
+    manifest_dir = os.path.dirname(os.path.realpath(icd_path))
+    resolved = os.path.normpath(os.path.join(manifest_dir, lib_path))
+    sys.exit(0 if is_valid_elf_shared_lib(resolved) else 1)
+
+search_dirs = []
+ld_path = os.environ.get("LD_LIBRARY_PATH", "")
+if ld_path:
+    search_dirs.extend(p for p in ld_path.split(":") if p)
+search_dirs.extend(("/usr/lib", "/usr/lib64", "/lib"))
+for base in search_dirs:
+    candidate = os.path.join(base, lib_path)
+    if is_valid_elf_shared_lib(candidate):
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+requested_mode=${LAGUNA_RENDER_MODE:-auto}
+case "$requested_mode" in
+    auto|pvr-volcanic|native-dri|llvmpipe)
+        ;;
+    *)
+        printf 'laguna-graphics-start: unknown LAGUNA_RENDER_MODE=%s; falling back to llvmpipe\n' \
+            "$requested_mode" >&2
+        requested_mode=llvmpipe
+        ;;
+esac
+
+render_mode=llvmpipe
+selected_render=
+pvr_icd=
+
+if [[ $requested_mode == auto && -e $fallback_stamp ]]; then
+    printf 'laguna-graphics-start: previous GPU startup failed (%s); using llvmpipe\n' \
+        "$fallback_stamp" >&2
+elif [[ $requested_mode != llvmpipe ]]; then
+    if [[ $requested_mode == pvr-volcanic || $requested_mode == native-dri ]]; then
+        rm -f "$fallback_stamp"
+    fi
+    for render_node in "$dri_dev_dir"/renderD*; do
+        [[ -c $render_node || -n ${LAGUNA_ALLOW_FAKE_DRM:-} || -n ${LAGUNA_SESSION_DRY_RUN:-} || -n $write_env_path || -n $print_env ]] || continue
+        drv=$(basename "$(readlink -f "$sys_drm_dir/${render_node##*/}/device/driver")" 2>/dev/null || true)
+        if [[ ($requested_mode == auto || $requested_mode == native-dri) && -n $drv && -e "$dri_lib_dir/${drv}_dri.so" ]]; then
+            render_mode=native-dri
+            selected_render=$render_node
+            break
+        fi
+        if [[ ($requested_mode == auto || $requested_mode == pvr-volcanic) && $drv == powervr && -e "$dri_lib_dir/zink_dri.so" ]]; then
+            if [[ -n ${LAGUNA_PVR_ICD:-} ]]; then
+                icd_cands=("$LAGUNA_PVR_ICD")
+            else
+                icd_cands=(
+                    /usr/share/vulkan/icd.d/powervr_mesa_icd.json
+                    /usr/share/vulkan/icd.d/powervr_mesa_icd.aarch64.json
+                    /opt/pvr-volcanic/icd/powervr_mesa_icd.aarch64.json
+                )
+            fi
+            for cand in "${icd_cands[@]}"; do
+                if pvr_icd_has_library "$cand"; then
+                    render_mode=pvr-volcanic
+                    selected_render=$render_node
+                    pvr_icd=$cand
+                    break 2
+                fi
+            done
+        fi
+    done
+fi
+
+dbus_address_matches_default_bus() {
+    [[ -n ${XDG_RUNTIME_DIR:-} ]] || return 2
+    local addr=${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}
+    python3 - "$addr" "$XDG_RUNTIME_DIR/bus" <<'PY'
+import os
+import re
+import sys
+from urllib.parse import unquote_to_bytes
+
+try:
+    addr, default_sock = sys.argv[1], sys.argv[2]
+    if not addr or ";" in addr or not addr.startswith("unix:"):
+        sys.exit(2)
+    params = {}
+    for item in addr[5:].split(","):
+        if "=" not in item:
+            sys.exit(2)
+        k, v = item.split("=", 1)
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", k) or k in params:
+            sys.exit(2)
+        if not re.fullmatch(r"(?:[0-9A-Za-z_./\\*-]|%[0-9A-Fa-f]{2})*", v):
+            sys.exit(2)
+        raw = unquote_to_bytes(v)
+        if b"\x00" in raw:
+            sys.exit(2)
+        params[k] = raw
+    sock_path = params.get("path")
+    if not sock_path or any(k in params for k in ("abstract", "tmpdir", "dir")):
+        sys.exit(2)
+    same = os.path.realpath(sock_path) == os.path.realpath(os.fsencode(default_sock))
+    sys.exit(0 if same else 1)
+except SystemExit:
+    raise
+except Exception:
+    sys.exit(2)
+PY
+}
+
+session_bus_backend() {
+    if ! command -v systemctl >/dev/null 2>&1; then
+        printf '%s\n' unknown
+        return 0
+    fi
+    local match_rc=0
+    dbus_address_matches_default_bus || match_rc=$?
+    if (( match_rc == 1 )); then
+        printf '%s\n' standalone
+        return 0
+    fi
+    if (( match_rc != 0 )); then
+        printf '%s\n' unknown
+        return 0
+    fi
+    local state
+    state=$(systemctl --user is-active dbus-broker.service 2>/dev/null) || true
+    case "$state" in
+        active|activating|reloading)
+            printf '%s\n' broker
+            ;;
+        inactive|failed|deactivating)
+            printf '%s\n' standalone
+            ;;
+        *)
+            printf '%s\n' unknown
+            ;;
+    esac
+}
+
+sync_activation_env() {
+    local mode=$1
+    local unset_vars=()
+    local export_vars=(AQ_DRM_DEVICES LAGUNA_RENDER_MODE)
+    local dbus_args=()
+    local var
+    local bus_backend
+
+    [[ -n ${MESA_SHADER_CACHE_MAX_SIZE:-} ]] && export_vars+=(MESA_SHADER_CACHE_MAX_SIZE)
+
+    case "$mode" in
+        pvr-volcanic)
+            unset_vars=(AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND)
+            export_vars+=(GALLIUM_DRIVER PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD QSG_RHI_BACKEND)
+            ;;
+        native-dri)
+            unset_vars=(AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND GALLIUM_DRIVER PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD)
+            export_vars+=(QSG_RHI_BACKEND)
+            ;;
+        *)
+            unset_vars=(PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD QSG_RHI_BACKEND)
+            export_vars+=(AQ_NO_AUX_RENDERER GALLIUM_DRIVER GBM_ALWAYS_SOFTWARE LIBGL_ALWAYS_SOFTWARE MESA_LOADER_DRIVER_OVERRIDE QT_QUICK_BACKEND)
+            ;;
+    esac
+
+    bus_backend=$(session_bus_backend)
+
+    if command -v systemctl >/dev/null 2>&1; then
+        if ! systemctl --user unset-environment "${unset_vars[@]}" 2>/dev/null || \
+           ! systemctl --user import-environment "${export_vars[@]}" 2>/dev/null; then
+            printf 'laguna-graphics-start: warning: failed to sync systemd --user activation environment\n' >&2
+        fi
+    fi
+
+    if [[ $bus_backend == standalone ]] && command -v dbus-update-activation-environment >/dev/null 2>&1; then
+        for var in "${export_vars[@]}"; do
+            dbus_args+=("$var=${!var-}")
+        done
+        for var in "${unset_vars[@]}"; do
+            dbus_args+=("$var=")
+        done
+        if ! dbus-update-activation-environment "${dbus_args[@]}" 2>/dev/null; then
+            printf 'laguna-graphics-start: warning: failed to sync D-Bus activation environment\n' >&2
+        fi
+    fi
+}
+
+apply_render_env() {
+    local mode=$1
+    export AQ_DRM_DEVICES="$kms_card"
+    export LAGUNA_RENDER_MODE="$mode"
+
+    case "$mode" in
+        pvr-volcanic)
+            unset AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND
+            export GALLIUM_DRIVER=zink
+            export PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1
+            export VK_DRIVER_FILES="$pvr_icd"
+            export VK_ICD_FILENAMES="$pvr_icd"
+            export LAGUNA_PVR_ICD="$pvr_icd"
+            export QSG_RHI_BACKEND=opengl
+            ;;
+        native-dri)
+            unset AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND
+            unset GALLIUM_DRIVER PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD
+            export QSG_RHI_BACKEND=opengl
+            ;;
+        *)
+            unset PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD QSG_RHI_BACKEND
+            export AQ_NO_AUX_RENDERER=1
+            export GALLIUM_DRIVER=llvmpipe GBM_ALWAYS_SOFTWARE=1
+            export LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+            export QT_QUICK_BACKEND=software
+            ;;
+    esac
+
+    if [[ -n $sync_env ]]; then
+        sync_activation_env "$mode"
+    fi
+}
+
+write_env_file() {
+    local dest=$1
+    local dir tmp val var
+    local active_vars=() unset_vars=()
+    dir=$(dirname "$dest")
+    mkdir -p "$dir"
+    tmp="$dest.tmp.$$"
+
+    active_vars=(AQ_DRM_DEVICES LAGUNA_RENDER_MODE)
+    case "$render_mode" in
+        pvr-volcanic)
+            active_vars+=(GALLIUM_DRIVER PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD QSG_RHI_BACKEND)
+            unset_vars=(AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND)
+            ;;
+        native-dri)
+            active_vars+=(QSG_RHI_BACKEND)
+            unset_vars=(AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND GALLIUM_DRIVER PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD)
+            ;;
+        *)
+            active_vars+=(AQ_NO_AUX_RENDERER GALLIUM_DRIVER GBM_ALWAYS_SOFTWARE LIBGL_ALWAYS_SOFTWARE MESA_LOADER_DRIVER_OVERRIDE QT_QUICK_BACKEND)
+            unset_vars=(PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD QSG_RHI_BACKEND)
+            ;;
+    esac
+
+    {
+        printf '# Generated by laguna-graphics-start (%s)\n' "$render_mode"
+        for var in "${active_vars[@]}"; do
+            val=${!var-}
+            printf "export %s='%s'\n" "$var" "${val//\'/\'\\\'\'}"
+        done
+        if ((${#unset_vars[@]})); then
+            printf 'unset %s\n' "${unset_vars[*]}"
+        fi
+    } > "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$dest"
+}
+
+log_render_mode() {
+    printf 'laguna-graphics-start: render_mode=%s kms=%s render=%s icd=%s\n' \
+        "$render_mode" "$kms_card" "${selected_render:-none}" "${pvr_icd:-none}" >&2
+}
+
+apply_render_env "$render_mode"
+log_render_mode
+
+if [[ -n $write_env_path ]]; then
+    write_env_file "$write_env_path"
+fi
+
+if [[ -n $print_env ]]; then
+    env | grep -E '^(AQ_|GALLIUM_|GBM_|LAGUNA_|LIBGL_|MESA_|OMAMOBILE_POWER_KEY_ANDROID=|OMAMOBILE_MONITOR_HANDOFF=|PVR_|QSG_|QT_|VK_)' | sort
+fi

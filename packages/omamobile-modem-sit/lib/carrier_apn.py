@@ -16,14 +16,17 @@ internet_cid and the modem-managed data profiles (profile_<ID> = the
 
 The SIM's home network (MCC and MNC) is the start of its IMSI. It is looked
 up first in the project's overrides (apn-overrides.conf: carriers the
-database gets wrong, each with the carrier's public APN page), then in the
-system's carrier database, mobile-broadband-provider-info's
-serviceproviders.xml (GNOME, CC-PDDC public-domain dedication; the same file
-NetworkManager and ModemManager use).
+database gets wrong, each with the carrier's public APN page), including
+optional [MCC/MNC:imsi=<prefix>] MVNO sections matched by longest IMSI
+prefix before plain [MCC/MNC], then in the system's carrier database,
+mobile-broadband-provider-info's serviceproviders.xml (GNOME, CC-PDDC
+public-domain dedication; the same file NetworkManager and ModemManager use).
 
-Only the MCC and MNC leave home_plmn(): the rest of the IMSI identifies the
-subscriber and is dropped there. Nothing here logs; the caller logs where
-the APN came from, never the IMSI, the network code or the APN itself.
+Only the MCC and MNC leave home_plmn(); lookup() also uses the IMSI in
+memory solely to match [MCC/MNC:imsi=<prefix>] MVNO override sections,
+dropping it before returning. Nothing here logs and no part of the IMSI is
+ever returned; the caller logs where the APN came from, never the IMSI, the
+network code or the APN itself.
 """
 import configparser
 import os
@@ -101,7 +104,18 @@ def override_values(section):
                 carrier=section.get('name', '').strip(), source='override', refused=refused)
 
 
-def from_overrides(mcc, mncs, path=None):
+def _resolve_override_section(parser, key):
+    section = dict(parser[key])
+    # "like = MCC/MNC": the same as another section (one hop; the
+    # section's own keys win), so a carrier's codes are listed once.
+    like = section.pop('like', '').strip()
+    if like and parser.has_section(like):
+        section = {**dict(parser[like]), **section}
+        section.pop('like', None)
+    return override_values(section)
+
+
+def from_overrides(mcc, mncs, path=None, imsi=None):
     parser = configparser.ConfigParser(interpolation=None, default_section='-no-defaults-')
     try:
         if not parser.read(path or OVERRIDES):
@@ -109,19 +123,26 @@ def from_overrides(mcc, mncs, path=None):
     except configparser.Error:
         return None
     for mnc in mncs:
+        plmn = mcc + mnc
+        if imsi:
+            prefix_tag = f'{mcc}/{mnc}:imsi='
+            candidates = []
+            for name in parser.sections():
+                if not name.startswith(prefix_tag):
+                    continue
+                prefix = name[len(prefix_tag):].strip()
+                if (prefix.isdigit() and prefix.startswith(plmn)
+                        and len(plmn) < len(prefix) <= 15 and imsi.startswith(prefix)):
+                    candidates.append((len(prefix), name))
+            for _, name in sorted(candidates, key=lambda item: (-item[0], item[1])):
+                found = _resolve_override_section(parser, name)
+                if found:
+                    return found
         key = f'{mcc}/{mnc}'
-        if not parser.has_section(key):
-            continue
-        section = dict(parser[key])
-        # "like = MCC/MNC": the same as another section (one hop; the
-        # section's own keys win), so a carrier's codes are listed once.
-        like = section.pop('like', '').strip()
-        if like and parser.has_section(like):
-            section = {**dict(parser[like]), **section}
-            section.pop('like', None)
-        found = override_values(section)
-        if found:
-            return found
+        if parser.has_section(key):
+            found = _resolve_override_section(parser, key)
+            if found:
+                return found
     return None
 
 
@@ -190,4 +211,4 @@ def lookup(imsi, database=None, overrides=None):
         mcc, mncs = home_plmn(imsi)
     except ValueError:
         return None
-    return from_overrides(mcc, mncs, overrides) or from_database(mcc, mncs, database)
+    return from_overrides(mcc, mncs, overrides, imsi=imsi) or from_database(mcc, mncs, database)

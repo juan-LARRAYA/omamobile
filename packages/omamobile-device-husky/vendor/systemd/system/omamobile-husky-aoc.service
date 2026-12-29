@@ -13,6 +13,8 @@ ConditionPathExists=/sys/bus/platform/devices/154b0000.aoc
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/omamobile-husky-aoc-start
+# a stop during the start (a restart of the phone) removes its hang marker
+ExecStopPost=/usr/bin/omamobile-husky-aoc-start --stopped
 RemainAfterExit=yes
 TimeoutStartSec=120
 

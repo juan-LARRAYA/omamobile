@@ -692,7 +692,7 @@ rm "$t/state"
 pass "slot check: not in a dry run, not with --reinstall, not when slot b looks installed, not with --bootloader-slots-match"
 
 vars "" "" $'version-bootloader-a:x\nversion-bootloader-b:x'
-for name in root omamobile omarchy alarm omandroid; do
+for name in root omamobile omarchy alarm omandroid users video; do
   USERS=$(printf '%s\nalice' "$name") install --dry-run || { cat "$t/out"; fail "re-asks after $name"; }
   grep -q "'$name' is reserved" "$t/out" || fail "refuses the reserved user name $name"
 done

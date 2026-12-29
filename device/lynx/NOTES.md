@@ -3,6 +3,67 @@
 
 Findings from real hardware, newest first. Tracking issue: #36.
 
+## 2026-12-25: the AoC and its sensors at boot (overlay `aoc-core-test`)
+
+One boot on `7.3.0-rc6-omamobile-push1-g803b30935455`: the `omamobile` branch at
+`36d35cac8` plus linux-omamobile#429's USB tuning, with only the overlays `torch`
+and `aoc-core-test`. Stock `CP4A.261205.008.B2`, the owner's `aoc.bin` and sensor
+registry from that build.
+
+- `omamobile-aoc.service` brings the AoC up with 82 services. No oops, no `WARNING:`.
+- `omamobile-sensors` 0.2.6 loads the `lynx_*.reg` registry and finds the
+  accelerometer, gyroscope, light, proximity and compass. Read over D-Bus with the
+  phone lying on a table: tilt `face-up`, 97 lux, nothing near.
+- After one 15 s s2idle sleep, woken by the RTC, the AoC still had its 82 services
+  and the sensors answered.
+- There is no sound card yet: the amplifiers aren't in `gs201-lynx.dts`.
+
+## 2026-12-17: modem stages M2.0 and M2.1 (overlays `modem-link-test`, `modem-lines`)
+
+Tested on `7.3.0-rc6-omamobile-push1-gf5f293f59a1e`, `omamobile-device-lynx`
+as installed on that phone, stock radio on slot A untouched, no SIM, no modem
+firmware, after the radio backup (`tools/nv-backup`). Stages as in
+`device/cheetah/MODEM-PLAN.md`.
+
+- **M2.0 (bind, read-only):** `modem-link-test` (the cheetah overlay, unchanged:
+  its paths exist on lynx) turns on the HSI1 pin controller, PCIe GEN4A_0 and its
+  PHY. `modprobe pcie-gs201-cp` binds with "2 lanes, steps disabled"; PMU 0x3ec0
+  bit 0 reads 0 (PHY isolated), PERST# asserted, faults 0.
+- **M2.1 (modem power only):** the first try with `allow_hw=1` failed, `cp_on:
+  -19`: the lynx DTB has no `modem` node under the PCIe link (cheetah's board file
+  has one), so the link driver does not own the lines. `modem-lines` adds it, with
+  cheetah's eleven pins (same SoC and modem; lynx's idle levels match, M0.3:
+  https://github.com/flyboy-byte/pixel-linux-research/blob/main/docs/RADIOS.md).
+  The banks are named by label (`<&gph1 1 0>`), which the lynx DTB carries in
+  `__symbols__`, so the lines follow the right bank on any kernel.
+  `memory-region` is left out: the link driver does not read it, and
+  the two cp-rmem nodes have no phandles in the base DTB (CPIF will need them).
+  Then `cp_on`: pda-active, pwr-on, nreset, cp-wrst and pm-wrst read 1,
+  **cp2ap-wakeup read 1** (the modem answered), the other cp2ap lines stayed 0, no
+  faults, the phone stayed up for 10 s. `cp_off` and `pda_off` put every line back
+  to 0.
+- **Since linux-omamobile#440** the lynx board file has this `modem` node (the 7 Pro's, with its `memory-region` by path), off with `pcie_0`, so `modem-link-test` alone gives the link driver its lines and `modem-lines` was removed.
+- **Not run:** M2.2 and later (the link itself).
+
+## 2026-12-16: `reboot bootloader` writes the MAXQ cell
+
+With linux-omamobile#434 and device-lynx 0.2.14, `reboot bootloader` writes
+`0x800000fc` to the reboot-reason cell in the MAX77759's MAXQ user memory, as on
+the Pixel 7 Pro (#176, #534), and the phone stops in fastboot with no buttons.
+
+Tested on a third Pixel 7a (stock `CP4A.261205.008.B2` on slot A, bootloader
+`lynx-17.0-16466937`), on one local test kernel with #434's nodes, with
+`systemctl reboot --reboot-argument=bootloader` each time:
+
+| `nvmem_max77759` | `nvmem-reboot-mode` bound | Result |
+| --- | --- | --- |
+| loaded at boot | yes | fastboot |
+| blacklisted | no | Linux again |
+| loaded by hand in that next boot | yes | fastboot |
+
+Only `bootloader` is mapped. The syscon reboot reason alone does not reach
+fastboot on this phone, so a kernel without #434 still needs the buttons.
+
 ## 2026-12-11 to 12-13: a second lynx, from a release-style install to keys, power, torch, haptics and sleep
 
 A second Pixel 7a, used for bring-up: stock CP2A.260705.006 on slot A, bootloader
@@ -29,7 +90,7 @@ key gave a press and a release, and Power turned the screen off and on.
 stock's `lsn-pack-b-3k` model, and the MAX77759 PMIC at 0x66 (gpa9-4) with its
 charger at 0x69. The bootloader leaves the charger's float at 4350 mV. The battery
 node's `constant-charge-voltage-max-microvolt` (4450000, stock's top level) raises
-it to 4450 mV. With `omamobile-device-lynx` 0.2.7's input limit of 500 mA
+it to 4450 mV. With `omamobile-device-lynx` 0.2.8's input limit of 500 mA
 (#1364), charging from a laptop port nets about +200 mA with the screen on (54 % to
 57 % in 53 minutes). On 12-13 the phone charged to 100 %. The charger tapered and
 reported Full at 16:21 with the battery at about 4.41 V. It never stopped near
@@ -212,7 +273,7 @@ The retry byte (`0x34`) is 1 in both reads, and `0x35` is `0x0c`.
 
 The WCN6855 BT core works on the APM USI1 UART (`serial@181b0000`, ttySAC18
 in Google's kernel), the shape of cheetah's BCM4389. Kernel side, merged as
-[linux-omamobile#98](https://github.com/derekross/linux-omamobile/pull/98):
+[linux-omamobile#98](https://github.com/omamobile/linux-omamobile/pull/98):
 `cmu_apm`, `usi_apm1`, `serial_apm1`, `pinctrl_peric0`, `pinctrl_hsi2`, and a
 `qcom,wcn6855-bt` node fed by a `qcom,wcn6855-pmu` node (`pwrseq-qcom-wcn`):
 the 0.95 V buck on `gph2-5` as a fixed regulator with a 7 ms ramp, then BT_EN
@@ -318,7 +379,7 @@ a Wi-Fi run's kernel had the Bluetooth node.
 - **simpledrm drives the panel through ABL's pipeline.** The board file reserves `0xfac00000` (`splash@fac00000`, no-map, 1080 x 2400 x 4 bytes) and adds a 1080x2400 a8r8g8b8 simple-framebuffer on it. simpledrm binds it, fbcon switches to it at 67x75 (Terminus 16x32), and the boot log and a shell prompt show on the panel. No panel driver: the framebuffer node has no panel phandle.
 - **DECON0 TRIG_CON (`0x1c240030`) reads `0x3070` after ABL,** the same masked value as the Pixel 7 Pro. The initramfs writes cheetah's `0x3061` (`SIMPLEFB_TRIG_CON`), and it reads back `0x3061`. Without it the panel, a command-mode panel, keeps ABL's last frame. `BRINGUP_PROBE=1` logs `dpp0 cfg 0x40000004 base 0xfac00000`.
 - **ABL rewrites the console arguments.** It drops our `console=tty0` from `bootargs` and appends `console=null`. fbcon still takes the framebuffer and the init's messages reach it.
-- **Getting into fastboot without buttons works:** `omamobile fastboot` (reboot-to is ignored, so it crashes our Linux, ABL falls back to slot A, then `adb reboot bootloader`). Holding Volume Down during `reboot-to omamobile` was missed once: by the orange warning it is too late.
+- **Getting into fastboot without buttons works** (the old way; since 2026-12-16 `reboot bootloader` does it, see above)**:** `omamobile fastboot` (reboot-to is ignored, so it crashes our Linux, ABL falls back to slot A, then `adb reboot bootloader`). Holding Volume Down during `reboot-to omamobile` was missed once: by the orange warning it is too late.
 
 ## 2026-10-23: first light
 

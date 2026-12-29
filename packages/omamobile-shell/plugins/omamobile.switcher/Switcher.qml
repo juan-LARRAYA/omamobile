@@ -422,7 +422,7 @@ Item {
           NumberAnimation {
             id: springBack
             target: drag; property: "lift"; to: 0
-            duration: 160; easing.type: Easing.OutCubic
+            duration: Style.duration(160); easing.type: Easing.OutCubic
           }
 
           // The card's copy stops first and the window is asked to close after
@@ -432,7 +432,7 @@ Item {
           SequentialAnimation {
             id: closeOut
             ScriptAction { script: card.closing = true }
-            NumberAnimation { target: drag; property: "lift"; to: -card.height * 1.2; duration: 160; easing.type: Easing.InCubic }
+            NumberAnimation { target: drag; property: "lift"; to: -card.height * 1.2; duration: Style.duration(160); easing.type: Easing.InCubic }
             ScriptAction { script: { slot.modelData.close(); drag.lift = 0; stillThere.restart() } }
           }
           Timer {

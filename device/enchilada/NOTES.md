@@ -2,8 +2,9 @@
 # OnePlus 6 (enchilada) bring-up notes
 
 Findings from one retail OnePlus 6 (`ONEPLUS A6000`, `oneplus,enchilada`,
-Qualcomm SDM845 / Snapdragon 845), newest first. Claim and discussion:
-[#432](https://github.com/derekross/omamobile/issues/432). Captures
+Qualcomm SDM845 / Snapdragon 845), newest first, and from a second one in
+the entries whose headings say "second phone". Claim and discussion:
+[#432](https://github.com/omamobile/omamobile/issues/432). Captures
 (`fastboot getvar all`, the partition map, command lines) stay off the
 repository; facts from them are quoted here. Dates and times are US Eastern
 (UTC−5).
@@ -29,7 +30,7 @@ tried yet; it is next.
 
 **Slot A does not hold stock Android.** This is a §3.1 event, recorded
 here as the maintainer asked on #432. Putting stock back on slot A is
-outside the project ([the maintainer's decision on #432](https://github.com/derekross/omamobile/issues/432#issuecomment-6708103355)):
+outside the project ([the maintainer's decision on #432](https://github.com/omamobile/omamobile/issues/432#issuecomment-6708103355)):
 this tree only writes slot B and `userdata`, and never `vbmeta`. If it is done, it is the owner's own step, with
 OnePlus's own images, and it is recorded on #432 (slot flags before
 and after, what was flashed and from which image, then a fresh
@@ -85,7 +86,7 @@ and A's retry count went from 6 to 5. Neither slot is marked unbootable.
 
 Slot A is not marked successful, but a rescue boot does not spend one of
 its tries here: after one more rescue boot A was still at 5 and B at 7
-([#432](https://github.com/derekross/omamobile/issues/432#issuecomment-6716747930)). What took A from 6 to 5 between the first two reads is not
+([#432](https://github.com/omamobile/omamobile/issues/432#issuecomment-6716747930)). What took A from 6 to 5 between the first two reads is not
 known. Neither slot is near 0.
 
 **The slot-A rescue.** It is not the shared init and has no initramfs (an
@@ -101,6 +102,200 @@ tree and goes away if stock is restored.
 20 s and panics, and `panic=10` reboots the phone. ABL then starts the
 active slot, A, which is the rescue.
 
+## 2026-12-12, second phone: plymouth stalls on a USB serial console the host never configured
+
+Eight boots on 2026-12-11 and 12 used a debug command line with
+`console=ttyGS0 console=tty0`, the kernel console also on the gadget's
+ACM port. In 4 of them the laptop could not read the gadget's
+configuration descriptor (`can't read configurations, error -110`, 5 s
+after the gadget appeared), and each of those 4 went wrong in plymouth.
+Where the laptop's next enumeration worked, `plymouth-start` took 2.75 and
+2.76 s and ended within half a second of that enumeration. Where the port
+never came back (`-71` from then on, also after replugging),
+`plymouth-start` never finished: nothing after `sysinit.target` started,
+the screen stayed black or stopped on the last status line, the journal
+ends 16 to 17 s in, and no start timeout was logged. The 08:52 boot below
+was one of these. The 4 boots whose enumeration went through started
+plymouth in about 0.2 s.
+
+With `plymouth.ignore-serial-consoles` added to the same command line, 3
+of 6 boots met the same `-110`: two enumerated again, and in one the port
+never came back, also after replugging. All six reached
+`graphical.target`, and plymouth started in 0.19 to 0.23 s in the five
+whose journal kept it; the one with the dead port got there at 7.8 s and
+ran until it was restarted by hand. So with `ttyGS0` among its consoles,
+plymouth stalls while the host has not configured the gadget, and for good
+when the host never does; which call it waits in was not found. The
+descriptor's `CMDLINE` has no `ttyGS0`. A debug command line that adds it
+should add `plymouth.ignore-serial-consoles` as well. The USB failure
+itself is in this phone's link (cable, connector or port): the dead port
+stayed dead while the system ran normally.
+
+## 2026-12-12, second phone: a GPU fault, then a reset into crash-dump mode
+
+Once in those 14 boots, 17.3 s in, as Hyprland started: `adreno
+5000000.gpu: [drm:a6xx_irq] *ERROR* gpu fault ring 0 fence ffffff0b status
+00DF05A5`, then `hangcheck recover!` with Hyprland as the offending task,
+and Hyprland crashed. About 6 s later the phone reset into Qualcomm's
+crash-dump mode (`05c6:900e`). Its RAM was read through that mode by a
+short script on the laptop that speaks the Sahara protocol's
+memory-debug mode (as in the kernel's `drivers/accel/qaic/sahara.c`): it
+only answers the phone's hello and asks for memory reads, and sends no
+reset and no write. The RAM held at least 11 kernel records after the
+last one the consoles printed (17.41 s), among them an arm64 register
+dump, but their text had not left the CPU caches, so the header and the
+call trace are lost; ramoops' oops records were empty. The copy held
+everything that was in RAM, the Wi-Fi password among it, so it stayed
+private and was deleted after the reading. The 05:49 reset below also
+came about 17 s in, but it went to slot A, not to that mode.
+
+## 2026-12-11, second phone: its slots and the writes made by hand
+
+A second retail `ONEPLUS A6000` (OxygenOS 9 firmware; bootloader unlocked
+before this port). Its slot A does not hold stock Android either, a §3.1
+event. Every write was made by hand (the owner at fastboot, the rest over
+SSH with the owner's go); none went through `tools/install-phone` or
+`bin/omamobile`:
+
+- 2026-12-07, before this port, another system's install on the active
+  slot A: `fastboot erase dtbo`, `fastboot flash boot`, `fastboot flash
+  userdata`.
+- 2026-12-11 05:41, this port: `fastboot flash userdata` (a sparse root
+  image, without an erase first: see the `userdata` entry below), then
+  only `fastboot boot`. From the RAM initramfs: that entry's repair, and
+  package installs into the Arch root.
+
+No `--set-active`, and nothing written to slot B, `vbmeta`, the bootloader
+or the radio partitions. The slot flags, read with `fastboot getvar` on
+2026-12-12: current slot A; A successful, not unbootable, retry count 6;
+B not successful, not unbootable, retry count 0.
+
+## 2026-12-11, second phone: Wi-Fi through a read-only rmtfs, and the modem is never stopped
+
+**Boots.** Every boot was a `fastboot boot` into RAM of a header-v0 image,
+slot A active, root the Arch root on `userdata`. Kernel
+`7.1.0-rc1-sdm845-omamobile`: the tag and qcom-sdm845 configuration
+(revision `r6`) above, with the two patches packaged with it (a libbpf
+use-after-free fix, dynamic ftrace), plus the six netfilter matches of the
+2026-11-05 entry, Landlock and a built-in NFS client; built with clang.
+Mesa: Arch Linux ARM's, with freedreno, as in the 2026-12-09 entry below.
+The firmware the remote processors load (`qcom/sdm845/OnePlus/enchilada/`:
+`mba.mbn`, `modem.mbn`, `wlanmdsp.mbn` and the DSPs') was not read from
+this phone's partitions, and none of it is committed; since
+[#1374](https://github.com/omamobile/omamobile/pull/1374) the owner's
+laptop reads it from the phone itself ([FIRMWARE.md](FIRMWARE.md)). With
+these files the ADSP, CDSP and SLPI also come up by themselves, about
+6 s in; audio and sensors were not tried. A read-only `tools/nv-backup`
+ran first (07:52), with the descriptor's `NV_PARTS`.
+
+**What runs.** The shared Qualcomm packages, unchanged: `qrtr` 1.2,
+`rmtfs` 1.3 and `tqftpserv` 1.3, with the kernel's QRTR name service and
+`qcom_pd_mapper` (no pd-mapper in userspace).
+
+- rmtfs runs as shipped, `rmtfs -r -v -P -o /var/lib/rmtfs`: every
+  partition is opened read-only and the modem's writes stay in RAM. The
+  links under `/var/lib/rmtfs` are made at each boot by `PARTNAME`,
+  refused unless each name is found once and reads `ro=1`: `modemst1`,
+  `modemst2`, `fsg`, `fsc` (LUN `sdf`) and OnePlus's `oem_stanvbk` and
+  `oem_dycnvbk`, which rmtfs 1.3's table serves as `/oem/nvbk/static`
+  and `/oem/nvbk/dynamic`. The modem opened all six. It also asked for
+  `/boot/modem_fsg_oem_1` and `_2`, which that table doesn't have
+  (rejected, nothing failed), and tqftpserv answered
+  `/readwrite/ota_firewall/ruleset` with not found.
+- The MPSS is the remoteproc whose device is the `qcom,sdm845-mss-pil`
+  (its `remoteprocN` number changed between boots: 0, 1 and 3 were
+  seen). With rmtfs and tqftpserv published on QRTR (services 14 and
+  4096), `start` written to its `state` booted `mba.mbn` ("MBA booted
+  without debug policy, loading mpss"), and the modem was up about 2.5 s
+  later.
+- `ath10k_snoc` then found the WCN3990 (hw1.0, QMI chip_id `0x30214`,
+  board_id `0xff`, firmware API 5; board data from linux-firmware's
+  `ath10k/WCN3990/hw1.0/board-2.bin`). No MAC address reaches the driver
+  ("invalid MAC address; choosing random"). A scan saw 2.4 and 5 GHz
+  networks, NetworkManager joined the owner's network 8 to 11 s after
+  the modem was up, and the phone's traffic went over it.
+- The WCN3990's DMA is behind the SMMU. The device tree puts it there
+  (`iommus = <&apps_smmu 0x0040 0x1>`, from `sdm845.dtsi`), and as it
+  probed, this kernel logged `platform 18800000.wifi: Adding to iommu
+  group 9`. `readlink` of its `iommu_group` wasn't run on these boots;
+  on 2026-12-19, on the 7.3.7 kernel of FIRMWARE.md's runs,
+  `readlink /sys/bus/platform/devices/18800000.wifi/iommu_group`
+  printed `../../../../kernel/iommu_groups/9`, a group of its own whose
+  `type` reads `DMA`, and `arm_smmu`'s `disable_bypass` read `Y`. On
+  both kernels the command line, ours with what the bootloader appends,
+  has no IOMMU or SMMU parameter (no `iommu.passthrough`, no
+  `arm-smmu.disable_bypass`), and the configuration keeps the defaults
+  that translate: `CONFIG_IOMMU_DEFAULT_DMA_STRICT=y` and
+  `CONFIG_ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT=y`.
+- Started at boot (ordered after `multi-user.target`), the modem was up
+  at 9.6 and 10.5 s and Wi-Fi associated at 17.8 and 18.6 s, in the two
+  boots that did so.
+- The 10:37 boot then ran 14 h 43 min with the MPSS up: Wi-Fi stayed
+  associated throughout (one NetworkManager activation, no disconnect),
+  ath10k reported no firmware crash, and no unit failed. After each of
+  two USB disconnects in it, NCM, ACM and SSH came back within 2 s,
+  without a reboot.
+
+**Never stop the MPSS.** The first try (08:08) used `rmtfs -s`, which
+starts the MPSS once rmtfs serves and stops it when rmtfs exits. At the
+next reboot (08:35, `systemctl reboot --reboot-argument=bootloader`),
+stopping it logged `qcom-q6v5-mss 4080000.remoteproc: port failed halt`,
+and the phone came up in Qualcomm's crash-dump mode ("CrashDump Mode" on
+the screen, USB `05c6:900e`) instead of fastboot; holding the buttons left
+it. The same message appeared in an earlier shutdown of this phone under
+another root with the same kernel version. Since then nothing stops the
+MPSS: it is started through sysfs as above, its remoteproc `recovery` is
+set to `disabled` first (recovering from a crash takes the same stop
+path), at shutdown rmtfs and tqftpserv just exit, and the reboot resets
+the modem with the SoC (`qcom-q6v5-mss` has no shutdown hook). Eight
+reboots with the MPSS running reached fastboot, 10:01 and 10:25 that day
+and six on 2026-12-12 (one after 15 h 45 min up), each with "Rebooting
+with argument 'bootloader'" and no "port failed halt".
+
+## 2026-12-11, second phone: the PMIC RTC sets the clock back to 1971
+
+Same boots. `rtc-pm8xxx` is a module in this configuration, and
+`RTC_HCTOSYS=y` names `rtc0`, so when the module registers, about 5.7 s
+in, the kernel sets the system clock from the RTC, undoing the time
+systemd and timesyncd had restored moments earlier. The RTC reads
+1971-02-15: it counts from an unset start, and Linux can't set it (its DT
+node has no `allow-set-time`, so `RTC_SYSTOHC=y`'s updates don't change
+it either). Until NTP answers, 8 to 30 s in when there is a network, the
+clock reads 1971: TLS fails, and a daemon here (mihomo) panicked in its
+init. What worked: once timesyncd has synchronized, save wall time minus
+`/sys/class/rtc/rtc0/since_epoch`; when `rtc0` appears, wait for its
+`hctosys` to read 1 and move the clock to the RTC plus that offset,
+forward only. At 10:37 that set the clock at 6.45 s, within the RTC's
+one-second resolution of NTP's answer 24 s later; the offset did not
+change over 20 minutes, and 14 h 43 min into that boot the RTC plus the
+offset was still within 2.5 s of NTP time.
+
+## 2026-12-11, second phone: a sparse `userdata` flash keeps an earlier install's data
+
+`userdata` had held another system's root, which keeps a partition table
+of its own inside the partition. The root of this port went on as a
+sparse image without `fastboot erase userdata` first, and a sparse flash
+leaves the blocks it doesn't cover as they were, so that inner table's
+backup copy stayed at the end. Later a primary table was written from
+it over the start of the ext4 file system, group descriptors included
+(the writer was not identified), and the root no longer mounted. Repaired
+from the RAM initramfs (`omamobile.initramfs`), the overwritten blocks
+saved first: the stray table's sectors zeroed, then `e2fsck -fy -b 32768
+-B 4096` with an undo file; clean since, over five boots. An earlier
+install's data can therefore survive under a new root written as a
+sparse image; `tools/install-phone`'s `userdata` write has the same
+property.
+
+## 2026-12-11, second phone: two failed boots
+
+- 05:49, the first boot of the fresh root reset about 17 s in. The journal
+  on disk ends at 7.4 s, and pstore was empty. Not explained.
+- 08:52, one boot hung before `sysinit.target`: `plymouth-start` never
+  reached started and `plymouth-read-write` never finished, so nothing of
+  basic or multi-user started and the screen stayed black. Its journal
+  ends 16 s in with no kernel error. Explained in the first 2026-12-12
+  entry above: plymouth on the USB serial console.
+
 ## 2026-12-09: Adreno 630 renders with freedreno
 
 Booted with `fastboot boot` (netfilter kernel), root on `userdata`.
@@ -115,8 +310,8 @@ Nothing on the phone's other partitions was written.
   freedreno, so it has no driver for this GPU. ALARM's
   `extra/mesa 1:26.3.1-3` and `vulkan-freedreno` replace it (the same
   swap as [r8q](../r8q/NOTES.md)); `IgnorePkg = mesa` keeps a project
-  build from putting it back. [#1140](https://github.com/derekross/omamobile/pull/1140)
-  and [#500](https://github.com/derekross/omamobile/pull/500) would add freedreno to the
+  build from putting it back. [#1140](https://github.com/omamobile/omamobile/pull/1140)
+  and [#500](https://github.com/omamobile/omamobile/pull/500) would add freedreno to the
   project's package.
 - `eglinfo` reports `FD630`, OpenGL ES 3.2. The normal Omarchy session
   on Hyprland 0.57.0 runs at 1080x2280, scale 3, with the lock screen

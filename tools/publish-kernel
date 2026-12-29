@@ -52,7 +52,7 @@ if [[ -z ${KERNEL_BASE:-} ]]; then
   [[ -d $KERNEL_BASE || ! -d $HOME/android/mainline ]] || KERNEL_BASE=$HOME/android/mainline
 fi
 linux=${KERNEL_DIR:-$KERNEL_BASE/linux}
-remote=${PUBLISH_KERNEL_REMOTE:-git@github.com:derekross/linux-omamobile.git}
+remote=${PUBLISH_KERNEL_REMOTE:-git@github.com:omamobile/linux-omamobile.git}
 target=omamobile
 
 die() { echo "publish-kernel: $*" >&2; exit 1; }

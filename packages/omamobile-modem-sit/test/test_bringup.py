@@ -52,6 +52,8 @@ class BringupTests(unittest.TestCase):
 
     def test_actual_lte_registration_required(self):
         self.assertTrue(bringup.packet_registered(bytes([5, 0, 0, 14]), lte=True))
+        # 20 is LTE with carrier aggregation.
+        self.assertTrue(bringup.packet_registered(bytes([1, 0, 0, 20]), lte=True))
         self.assertFalse(bringup.packet_registered(bytes([1, 0, 0, 21]), lte=True))
         self.assertFalse(bringup.packet_registered(bytes([0, 0, 0, 14]), lte=True))
 

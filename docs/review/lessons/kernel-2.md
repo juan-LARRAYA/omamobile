@@ -1,8 +1,196 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Review lessons: Kernel (linux-omamobile) (part 2 of 4)
+# Review lessons: Kernel (linux-omamobile) (part 2 of 5)
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1139. An energy model added from a vendor profile is run through
+  `em_compute_costs()` before its numbers are called "only an estimate".**
+  Kernel #280's cl0 values give a cost per MHz of 45.1 at 324-820 MHz and 35.9
+  at 1197, so the EM marks five OPPs inefficient and schedutil's
+  `CPUFREQ_RELATION_LE` skips them: the little cores' floor moves from 324 to
+  1197 MHz, a scheduling change the message didn't mention. *Check:* per
+  cluster, `power / freq` from the top OPP down, flagging each state whose
+  cost is not below the running minimum (an `awk` over the DTB's `opp-hz` and
+  `opp-microwatt`), compare with the sibling SoC's table, and read the release
+  config's default governor. Extends L-208 and L-823. *From:* kernel #280,
+  round 66, 2026-11-23.
+- **L-1138. A reset of a guard's state variable is tabulated from every prior
+  state, the protective one included, before it is called a fix.** Kernel #290
+  sent "no reading" to the "first reading" state so a boot near a band edge
+  would charge, and from the out-of-range state the same line dropped the hot
+  and cold hysteresis; a third party's harness found it the same day. *Check:*
+  for a change to how a state machine leaves an error, write the table prior
+  state x event -> next state for base and head (here -2, a band and -1, each
+  followed by a miss and an in-band reading near an edge), and mark every row
+  where the head is less restrictive than the base. Extends L-866, L-859 and
+  L-1001. *From:* kernel #290, round 66, 2026-11-23.
+- **L-1137. A new writable `power_supply` property is checked against the open
+  PRs on the same driver for a property that serves the same purpose.** Kernel
+  #281's `charge_behaviour` and kernel #266's `charge_control_*_threshold`
+  both stop charging at a user's limit on the same `max77759-charger` supply;
+  they conflict as text, but the design conflict (two writers of one inhibit)
+  would survive a clean rebase. *Check:* `gh pr list --state open --json
+  number,files` for the driver's path, then `git diff <base>...<head> | grep
+  '^+.*POWER_SUPPLY_PROP_'` on each, and put the choice to the maintainer in
+  every PR involved. Extends L-720, L-923 and L-104. *From:* kernel #281 with
+  #266, round 66, 2026-11-23.
+- **L-1136. An edge-triggered listener that reads its pin in a threaded
+  handler is checked for edges it counts as nothing.** Kernel #274's boot
+  record had `/proc/interrupts` at 1 on two lines while the driver's own count
+  stayed 0: a rising edge whose level was gone by the read, which the driver
+  drops silently. *Check:* for a GPIO-interrupt driver that decides on
+  `gpiod_get_value()` in its handler, compare the `/proc/interrupts` count
+  with the driver's event count in the same report; a difference is a short
+  pulse or a pinmux latch, and which one is asked before the driver is trusted
+  to act on real events. Extends L-380 and L-1064. *From:* kernel #274, round
+  66, 2026-11-23.
+- **L-1112. A "return early unless the board has X" fix for new PM hooks is
+  confirmed in three places: the statements above the test, which tables set
+  X, and what the base did with the same work item.** For kernel #267 that was
+  one `dev_get_drvdata()` line above the test, one table with the field, and a
+  base with no PM ops and an autocancelled delayed work on `system_wq`; the
+  three together are what "unchanged on the reference phone" means, and they
+  also answered the author's own follow-up question (the work keeps running
+  across sleep there, as published). *Check:* `awk '/^static int
+  <driver>_suspend/,/^}/'` on the head, `grep -n '<field>'` for the tables,
+  and `git grep -c 'PM_OPS\|dev_pm_ops' <base> -- <file>`. Extends L-997 and
+  L-206. *From:* kernel #267, round 65, 2026-11-21.
+- **L-1098. A message-only push that answers a wording request is checked for
+  the wrapping it had before.** Kernel #249's body gained the requested
+  sentence and lost every line break in the same amend; the tree was
+  identical, CI stayed green, and only checkpatch's `COMMIT_LOG_LONG_LINE`
+  warning, printed under an `ok` line, showed it. *Check:* `git log -1
+  --format=%B <old> | awk '{print length}' | sort -n | tail -1` against the
+  new head's, and read the warnings under "checkpatch --strict: no errors" on
+  every message-only push. Extends L-743 and L-216. *From:* kernel #249, round
+  64, 2026-11-21.
+- **L-1079. A restricted DMA pool is checked against the driver's largest
+  single coherent allocation, not only against total size.** swiotlb serves at
+  most `IO_TLB_SEGSIZE` x 2 KiB (256 KiB) per allocation, and ath11k's MHI
+  download asks for 512 KiB segments, so no pool size makes it work. *Check:*
+  grep the driver and its transport for `dma_alloc_coherent` sizes (`seg_len`,
+  `sbl_size`, ring sizes) and compare the largest with 256 KiB before asking a
+  board for a pool. Extends L-777. *From:* kernel #255 with #822, round 63,
+  2026-11-20.
+- **L-1078. A flag test asked out of a shared interrupt handler is best met by
+  compiling the handler twice.** On kernel #254 an `__always_inline` body with
+  a constant `bool` argument, and the handler chosen once at registration from
+  the match data, removed the per-interrupt read on the reference phone's path
+  entirely; the review then only has to confirm which handler `host_init`
+  installs for each compatible. *Check:* when a per-SoC flag is read on a hot
+  shared path, ask whether the choice can be made once at setup, and read the
+  registration line for each match-data entry. Extends L-206 and L-301.
+  *From:* kernel #254, round 63, 2026-11-20.
+- **L-1072. "The other board's DTB is the same before and after" for a table
+  moved into a shared dtsi is re-run with `dtc -s` on both gate outputs, and
+  every sibling DTB is compared in the same loop.** For kernel #264 the gate's
+  `build` and `build-base` trees gave all ten boards in one pass: eight
+  byte-identical, the 8 Pro identical after sorting, the 8a alone changed;
+  node order alone changes the blob's hash, so a sha256 compare would have
+  read as a difference. *Check:* for each `*.dtb` in the SoC directory of both
+  output trees, compare sha256 first, then `diff <(dtc -s -I dtb -O dts base)
+  <(... head)`, and print each side's line count. Extends L-505 and L-293.
+  *From:* kernel #264, round 63, 2026-11-20.
+- **L-1071. "The firmware doesn't expose X" as the reason for a probe-skip is
+  checked against who registers X in our tree and against a sibling consumer
+  of the same provider on the same board.** Kernel #202's prepared branch
+  skipped DECON's two ACPM clocks on the 7a for that reason, while `clk-acpm`
+  registers them per SoC and the same PR enables the 7a's GPU on the same
+  provider. *Check:* `git grep` the provider's registration table for the
+  names, list the board's other consumers of that provider (`git grep
+  '&<provider>' <soc>.dtsi`), and ask for `lsmod`, `devices_deferred` and the
+  modprobe blacklists from a boot without the skip; where the board really
+  lacks the clock, prefer `/delete-property/` in the board file to a flag in
+  the shared driver. Extends C-1, L-399 and L-402. *From:* kernel #202, round
+  63, 2026-11-20.
+- **L-1068. A "the clock core returns without asking the firmware" comment is
+  checked in `clk.c` for each call, and each `clk_get_rate()` on a NOCACHE
+  clock is counted per second.** In kernel #279 the every-period
+  `clk_set_rate()` is free (it compares the cached rate), while the GPU's
+  `clk_get_rate()` every 50 ms is an ACPM query, 20 a second, because the
+  device package keeps the GPU powered. *Check:* `clk_core_set_rate_nolock()`
+  and `clk_core_get_rate_recalc()` on the base, the provider's flags, the
+  polling interval, and the device package's runtime-PM rules for the device
+  the driver treats as "suspended most of the time". Extends L-326. *From:*
+  kernel #279, round 63, 2026-11-20.
+- **L-1067. A driver that starts scaling a firmware DVFS domain the bootloader
+  set is checked against the vendor's reboot and suspend rates.** Stock's
+  gs201 MIF node carries `freq_info = <initial default_qos suspend min max
+  reboot>` and sets 1014 MHz before a restart; kernel #279 restarts at
+  whatever rate its governor left, and its only restore is a devm action that
+  no reboot, panic or sysrq reset runs. *Check:* grep the vendor devfreq node
+  for `freq_info`, `reboot_freq` and `suspend_freq`, list the driver's
+  `.shutdown` and reboot notifier, and ask for the restart count so far plus
+  one attended `sysrq b` from the lowest level. Extends L-213 and L-474.
+  *From:* kernel #279, round 63, 2026-11-20.
+- **L-1066. A new `MFD_CELL_OF` on a PMIC the reference phone binds is walked
+  through `mfd_add_device()` for a board without the child node.** Kernel
+  #278's two meter cells make the MFD core print "Failed to locate of_node"
+  and register a dead device at every boot of the 7 Pro, the 7a and the Fold;
+  a disabled child node makes the core skip the cell silently. *Check:* `git
+  grep -n '"<pmic compatible>"' arch/` plus each device's `DTB_OVERLAYS` for
+  boards that bind the parent, then read `mfd-core.c`'s three outcomes
+  (matched, disabled, missing) for each, and the new driver's first lines for
+  what it does without a firmware node. Extends L-50 and L-49. *From:* kernel
+  #278, round 63, 2026-11-20.
+- **L-1065. "Tested with a shim" means the device-tree probe path has not
+  run.** Kernel #274's phone test handed the driver its GPIOs through a
+  platform-data hook, so the property names, flags, phandle lookup and
+  autoload of the merged file were untested, and the board node was enabled
+  anyway. *Check:* grep the description for "shim", "hook", "out-of-tree" and
+  "test-only"; diff the tested path against the PR's probe; ask for one boot
+  of the PR's own DTB (kexec is enough for a probe, L-1062) or `status =
+  "disabled"`. Extends L-45 and L-131. *From:* kernel #274, round 63,
+  2026-11-20.
+- **L-1064. A listener for a PMIC warning pin is read against what the vendor
+  driver does around its pin read.** Kernel #274 polls the MAX77759's vdroop
+  pins and releases on a clear level; Google's `google_irq_triggered_work()`
+  clears `CHG_INT2` before it reads the pin and again on release, and names
+  its handler `latched_irq_handler`, which suggests the pin follows latched
+  bits a write-nothing driver never clears. *Check:* in the vendor driver,
+  list every register write between the interrupt and the pin read and at
+  release; if there is a clear, ask for a recorded real assertion with its
+  release, or a bound, before a "polls until clear" design merges. Extends
+  L-472 and L-542. *From:* kernel #274, round 63, 2026-11-20.
+- **L-1063. When two vendor kernels for one phone disagree on a link timing,
+  the `lspci -vv` of both link ends says which value the link runs at.** For
+  kernel #269 the PCI core programs the larger of the two advertised
+  T_POWER_ON values; the Wi-Fi function advertised 50 us, so the root port's
+  constant decided, and the capability word in the driver's log could be
+  recomputed from the constants. *Check:* ask for `L1SubCap` and `L1SubCtl2`
+  of the root port and the function, and recompute the logged capability word
+  (value << 19, scale << 16, common-mode time << 8). Extends L-210, L-441 and
+  L-848. *From:* kernel #269, rounds 60 and 63, 2026-11-20.
+- **L-1062. A kexec boot is accepted for what it shows and named for what it
+  can't.** For kernel #268 it showed the device-tree probe on a tree without
+  kernel #195 (pin controller on, driver bound, data flowing); it could not
+  show Trusty or the fingerprint sensor (FF-A buffers stay mapped from the
+  previous kernel), nor a cold power-on. The author found that the default
+  `kexec_file_load` silently keeps the running DTB, and caught it by the FDT
+  size. *Check:* for a kexec record ask for `kexec -c --dtb=`, the proof the
+  new DTB is live (a node's `status` read from `/proc/device-tree`), and a
+  list of what the previous kernel's state could have carried over; ask for a
+  cold boot only for those. *From:* kernel #268, round 63, 2026-11-20.
+- **L-1058. A board PR that is "a baseline, not bootable" is checked against
+  the companion PR's records for the boots that already tried that shape, and
+  for where the booting description lives.** Kernel #276's 41-line board file
+  enables nothing; #914's plan shows two watchdog resets with such a file and
+  SSH only after uncommitted board changes, with node descriptions in
+  omamobile overlays. *Check:* count the enabled nodes of the head's DTB
+  (`dtc -I dtb -O dts | grep -c 'status = "okay"'`), grep the companion's plan
+  for `watchdog`, `-dirty` and "board DTS now", and ask for the description to
+  move into the board file before the overlay PR is read. Extends L-109, L-149
+  and L-71. *From:* kernel #276 with #914, round 63, 2026-11-20.
+- **L-1057. A count of a per-controller driver message in a boot report is
+  checked against the published driver's controller table.** Kernel #273 and
+  #275 report five "irq number not available" lines on zumapro; the published
+  `zumapro_pin_ctrl[]` still gives ALIVE an `eint_gpio_init` and its node has
+  no `interrupts`, so the published driver should print six. A count that
+  disagrees says the test kernel's driver isn't the published one, or a line
+  was missed. *Check:* count the controllers whose data has the init hook and
+  whose dtsi node lacks the property, compare with the report, and ask what
+  the test kernel carries in that driver. Extends L-65, L-314 and L-345.
+  *From:* kernel #273 with #275, round 63, 2026-11-20.
 - **L-1056. `status = "disabled"` on a Samsung pin bank node removes the bank
   from the driver's view; it does not park its interrupts.** Kernel #273
   disabled `&gpa8` "to hold the TCPC's interrupt inactive".
@@ -230,183 +418,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   and `aact`, read `gbms_aafv_get_offset()` for how the schedule indexes, and
   ask for the unit's `cycle_count`; the DTS comment cites the file. Extends
   L-52, L-100 and L-208. *From:* kernel #267, round 60, 2026-11-17.
-- **L-861. A charge limit or defender polled by a work item is asked "what
-  happens asleep on the charger" before its settings page is reviewed.**
-  Kernel #266's thresholds run from the guard's delayed work, which s2idle
-  stops while the chip charges on; the author's phone held a sleep inhibitor
-  that no PR ships, and #860's "held at 90 % overnight" rested on it. *Check:*
-  find what schedules the limit's check and whether it runs in s2idle; grep
-  the dependent userspace PR's evidence for an inhibitor or a local unit; ask
-  for the decision (stay awake, wake for it, or say so). Extends L-367 and
-  L-651. *From:* kernel #266 with #860, round 60, 2026-11-17.
-- **L-860. Marking registers volatile in an MFD's regmap is a change for every
-  board that binds the chip, whatever the commit that needs it gates on.**
-  Kernel #266 made CHG_CNFG_00..04 volatile for a husky read-back; with it
-  every `regmap_update_bits()` on mode, current and float reads the chip first
-  on the 7 Pro too. *Check:* `git grep` the MFD's compatible across board DTS
-  files, list each driver call on the range, and say for the reference phone
-  what used to come from the cache; grep open PRs for messages that rely on
-  "the cache skips the write". Extends L-151 and L-369. *From:* kernel #266
-  with #261, round 60, 2026-11-17.
-- **L-859. "This board's value is an exact step, so nothing changes there" is
-  checked through every value the driver computes, not only the one it
-  reads.** Kernel #266's round-down left cheetah's 1466730 uA alone at probe,
-  but the temperature guard computes percentages of the capacity, and 10 % of
-  4926 mAh sits between two steps: the 7 Pro's 0-10 C tier went from 533 to
-  467 mA. *Check:* list every caller of the changed setter, feed each board's
-  capacity through each table cell old and new (a ten-line script), and print
-  the cells that differ. Extends L-447 and L-27. *From:* kernel #266, round
-  60, 2026-11-17.
-- **L-858. A restructured shared function can't be shown unchanged by an
-  object diff: say so and name the cheapest reference-phone run.** Kernel #265
-  moved the 7 Pro's charge arithmetic into helpers behind a table pointer, so
-  "identical objects" was out and a per-function diff meaningless. *Check:*
-  read old and new side by side for the default data (loop bounds, array
-  cells, the order of `min()`), find the test that pins the default numbers,
-  and put one attended boot on the reference phone (the log line and the
-  registers the code writes) in the merge plan. Extends L-8 and L-307. *From:*
-  kernel #265, round 60, 2026-11-17.
-- **L-854. A command table transcribed from a vendor DT byte string is checked
-  for its radix against the code that parses it.** Kernel #260's panel table
-  had `39` and `15` in decimal where the vendor's hex string means 0x39 and
-  0x15, and the parser's `switch` tests the hex values, so every command took
-  the default branch. *Check:* for each field the parser switches on, grep the
-  table for a value that reaches each case; a case nothing reaches is the
-  finding. Extends L-508 and L-61. *From:* kernel #260, round 60, 2026-11-17.
-- **L-853. A second part added to a shared input driver is checked for the
-  device name it reports, against every package that matches that name.**
-  Kernel #260 changed `focaltech_ft3658`'s input name to "FocalTech
-  FT3658/FT8756" for all devices, and the Pixel 7's fingerprint service finds
-  its touchscreen by the exact string "FocalTech FT3658". *Check:* `git diff`
-  the driver for `input->name`, `dev_info` and `MODULE_ALIAS` changes, then
-  `git grep -n '<old name>' origin/main -- packages tools` in omamobile;
-  a per-part name goes in match data. Extends L-8 and L-277. *From:* kernel
-  #260, round 60, 2026-11-17.
-- **L-850. A "Sources:" or "Tested-on:" paragraph added below the trailers
-  takes the sign-off out of the trailer block on every commit it is added
-  to.** Kernel #202 answered "message bodies need the sources and the kernel
-  release" by appending both after `Signed-off-by:` on all seven commits, and
-  the gate still said "signed off". *Check:* when we ask for sources or a test
-  note, say "in the body, above the trailers", and run `git interpret-trailers
-  --parse` on every commit of the next head. Extends L-119, L-216 and L-585.
-  *From:* kernel #202, round 60, 2026-11-17.
-- **L-849. A shared-driver feature keyed on a generic DT property is called
-  "inert" only after grepping every board's DT for the property.**
-  `supports-clkreq` is on no Exynos board, so kernel #269 changes no phone,
-  and the first board to add it carries the phone test. *Check:* `git grep -n
-  '<property>' <base> -- arch/arm64/boot/dts` and the devices' overlays in
-  omamobile. Extends L-206. *From:* kernel #269, round 60, 2026-11-17.
-- **L-848. "The value Google's driver uses" is read on every kernel branch the
-  phone shipped with, and in both repositories.** For kernel #269 the Pixel
-  7's 5.10 driver (`kernel/gs`) writes T_POWER_ON 130 us in
-  `exynos_pcie_rc_set_l1ss()`; the 6.1 driver (`kernel/google-modules/soc/gs`)
-  writes 200 us and keeps 130 us only in an uncalled function. One branch read
-  alone calls the claim right, the other wrong. *Check:* list the device's
-  branches (`+refs?format=TEXT`) in both trees, fetch the cited function from
-  the oldest and the newest, diff the constants, and ask the commit message to
-  name the branch. Extends L-113, L-152 and L-596. *From:* kernel #269, round
-  60, 2026-11-17.
-- **L-847. A disabled board node meant for an overlay is checked for every
-  provider its GPIOs and pin groups hang on, and the overlay PR is read for
-  each one the board leaves disabled.** Kernel #268's `gnss@0` uses gph2,
-  whose controller `pinctrl_hsi2` is disabled in `gs201.dtsi`; neither the
-  board commit nor #861's overlay enabled it, and the contributor's phone
-  bound the driver only because its tree also carried kernel #195. *Check:*
-  decompile the head DTB with the build's dtc; for each `&bank` in the node's
-  `*-gpios` and each `&pinctrl_x { group }` block read the controller's
-  `status`, grep the overlay for that controller's path, and ask for a boot of
-  the PR's own tree with the overlay. Extends L-306, L-471 and L-314. *From:*
-  kernel #268 with #861 and kernel #195, round 60, 2026-11-17.
-- **L-845. A board PR that does what a shared dtsi's comment says a board must
-  not do changes the comment in the same commit.** `zuma.dtsi` says a board
-  with lower BCL caps "needs tables of its own"; kernel #264 added marks by
-  node path instead. *Check:* grep the included dtsi for comments that say
-  what "a board" does and read them against the PR's approach. Extends L-244
-  and L-545. *From:* kernel #264, round 60, 2026-11-17.
-- **L-843. A shared-driver change extended to a second chip is checked against
-  that chip's own regmap tables, and a comment that says "stays read-only" is
-  grepped across the driver family for the registers the change writes.**
-  Kernel #262 took #233's SMPL/WTSR clear to the S2MPG14, whose RTC write
-  table excludes both registers by name; the write still lands through
-  `reg_update_bits` on an uncached map (L-163's note), so the phone test
-  passes and the comment becomes false. Our request named the table comment in
-  `sec-acpm.c` and missed "no GPIO or protection writes" in `sec-common.c`,
-  from the same commit. *Check:* for each `regmap_*_bits()` extended to a new
-  `device_type`, read that type's `regmap_config` (`wr_table`, `cache_type`,
-  the bus's `reg_update_bits`); `git log -S'<phrase>' -- drivers/mfd` for the
-  commit that wrote the rule and name every sentence it added. Extends L-163,
-  L-176 and L-545. *From:* kernel #262, rounds 60 and 61, 2026-11-18.
-- **L-842. A fix that clears a "manual" bit so a chip chooses for itself
-  changes what the driver's own limit parameter means, and every decision that
-  quotes the parameter is re-read.** With NO_AUTOIBUS clear on the MAX77759,
-  `default_ilim_ua=500000` is a start value and the sysfs limit under-reports;
-  an open decision for another Pixel quoted it as "the 7 Pro's limits".
-  *Check:* for a change to an auto/manual control bit, find the parameter or
-  property that sets the manual value, `git grep` the plans, AGENTS and open
-  PR threads for it, and say what it means after the change. Extends L-529 and
-  L-519. *From:* kernel #261, round 60, 2026-11-17.
-- **L-822. A "no limiter, so stay under stock's limiter caps" rule is checked
-  against every key of the limiter table, and against the clock ceiling the
-  device package sets.** Kernel #264 marked each CPU level above
-  `zuma-akita-bcl.dtsi`'s caps turbo-mode, while the same `freq_qos` blocks
-  cap the GPU at 580 to 723 MHz and #832 copied the 8 Pro's
-  `zuma_gpu_max_khz=890000`; the 8 Pro's vdroop1 row allows 890, no row of the
-  8a's does. *Check:* fetch `<soc>-<device>-bcl.dtsi` for the board and the
-  sibling it copies, tabulate each `freq_qos` child per row (cpucl*, gpu,
-  tpu), and compare the board's top OPPs and every `*_gpu_max_khz` in the
-  device package with the row maximum; grep the PR's plan for its own stated
-  rule. Extends L-386 and L-208. *From:* kernel #264 with #832, rounds 59-60,
-  2026-11-17.
-- **L-777. A device that runs vendor firmware on untrusted input, enabled with
-  its IOMMU in bypass, is a security decision for the maintainer, and stock's
-  device tree says what confines it.** #250's MFC parses browser video with
-  Google's closed firmware and DMA to all RAM below 4 GiB; stock's
-  `gs201-mfc.dtsi` puts two System MMUs and `samsung,tzmp` in front of it, and
-  `gs201-s2mpu.dtsi` two S2MPUs. The maintainer's decision (2026-11-15): such a
-  node stays `disabled`, and an omamobile overlay turns it on, until the
-  IOMMU is described. *Check:* for any new DMA master a board enables, grep
-  Google's SoC dtsi for its `iommus`, `s2mpu` and `tzmp` lines, say what
-  confines it in our tree (an IOMMU, a restricted pool, nothing), and ask for
-  the node disabled with an overlay unless something confines it. Extends the
-  Wi-Fi restricted-pool decision and L-2. *From:* kernel #250, round 57,
-  2026-11-14.
-- **L-766. A boot argument a board PR adds for safety is grepped against that
-  device's bring-up overlays, because an overlay's `/chosen/bootargs` replaces
-  the whole string.** Husky's `klog.dtso` and `panic-probe.dtso` (and akita's
-  `ufs-probe.dtso`) set their own `bootargs` without `mem_sleep_default`, so
-  a boot with one of them loses what kernel #244 adds. *Check:* `git grep -l
-  'bootargs =' origin/main -- device/<codename>` in omamobile, look for
-  the new argument in each hit, and name in the review the overlays that
-  reach the Arch session without it. Extends L-49, L-207 and L-315. *From:*
-  kernel #244, round 52, 2026-11-11.
-- **L-741. A panel size "from Google's panel driver" is checked against the diagonal and the same tree's touch node.** For akita, `panel-google-ak3b.c` says 70 x 149 mm, while 6.1 inches at 1080x2400 is about 64 x 141, and `zuma-akita-touch.dtsi` has `goodix,panel-height-mm = <141>`; the device's NOTES had held the value back for that reason. *Check:* compute `sqrt(w² + h²) / 25.4` against the marketed diagonal, grep the stock touch dtsi for `panel-height-mm`, and grep the device NOTES for an earlier hold. Narrows L-352. *From:* kernel #241 with #650, round 51, 2026-11-11.
-- **L-678. An enabled board node whose driver the shared config doesn't build
-  is inert only until the config PR, and its blacklist must reach phones
-  first.** Kernel #237 adds enabled GNSS nodes; #594 adds
-  `CONFIG_EXYNOS_GNSS_IF_SPI=m` and the blacklist together, but the kernel
-  package and the device package ship separately. *Check:* for each new
-  enabled node, grep the driver's Kconfig symbol in `kernel/configs/` and the
-  device's `kernel.config`; if absent, find the PR that adds it and the
-  modprobe guard, and put "device package no later than the kernel" in the
-  merge plan. Extends L-37 and L-387. *From:* kernel #237 with #594, round 49,
-  2026-11-10.
-- **L-332. A delayed "auto-off" work in a driver is checked for re-arm, cancel
-  and remove order.** Kernel #126's LHBM timer used `schedule_delayed_work()`,
-  a no-op while the work is pending, and never cancelled it on off, so an
-  off-on within 3 s was cut short; its `remove()` cancelled before removing
-  the sysfs attribute that queues the work, and could leave a lit circle with
-  no timer. *Check:* off cancels, on uses `mod_delayed_work()`, and remove
-  goes attributes away, state off, cancel sync, detach. The Pixel 7 Pro's
-  s6e3hc4 LHBM on `omamobile-int` is the local precedent. *From:* kernel #126,
-  round 29.
-- **L-331. A fixed sleep between NCI commands while the controller resets is
-  checked against the core's request pairing.** Kernel #131 sends
-  PROP_NFC_MODE_SET, sleeps 200 ms, then sends CORE_INIT. The core's
-  `nci_core_reset_ntf_packet()` completes the pending request unconditionally,
-  so a late CORE_RESET_NTF completes whatever is pending, and every later
-  request takes the previous one's response; the vendor HAL waits for the
-  notification, with a 500 ms timer. *Check:* for any `msleep` between NCI
-  commands, find which notification the vendor HAL waits for there and whether
-  the core completes requests from it (`ntf.c`, `rsp.c`); prefer leaving the
-  request pending until the notification arrives. Extends L-61. *From:* kernel
-  #131, round 29.

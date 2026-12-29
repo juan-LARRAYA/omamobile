@@ -53,7 +53,7 @@ PORT=${OMAMOBILE_PKGS_PORT:-1022}
 DEST=${OMAMOBILE_PKGS_PATH:-/var/www/html/pkgs.omamobile.org}
 URL=https://pkgs.omamobile.org
 REMIND_DAYS=${REMIND_DAYS:-3}
-REPO=derekross/omamobile
+REPO=omamobile/omamobile
 ARCH=aarch64
 DB=omamobile.db.tar.gz
 

@@ -842,6 +842,21 @@ Item {
       compare(one("lockBattery").visible, false)
     }
 
+    function test_dark_preview_does_not_poll_battery() {
+      var darkView = lockComponent.createObject(harness, { displayDark: true })
+      verify(darkView !== null)
+      var before = Quickshell.started.length
+      settle()
+      var battery = findChild(darkView, "lockBattery")
+      verify(battery !== null)
+      compare(battery.lit, false, "hidden preview LockView keeps LockBattery dark")
+      var started = Quickshell.started.slice(before).filter(function(argv) {
+        return argv.join(" ").indexOf("/sys/class/power_supply") >= 0
+      })
+      compare(started.length, 0, "no power_supply poll spawned while dark on creation")
+      darkView.destroy()
+    }
+
     // ------------------------------------------------ patch 0027: media
 
     function player(props) { return playerComponent.createObject(harness, props || {}) }

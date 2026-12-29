@@ -100,6 +100,8 @@ Usage: [DEVICE=<codename>] omamobile <command>
   push             Write the images into slot B from the running phone over SSH,
                    verify them, and reboot into them (no fastboot)
   kernel-shell     Open a shell in the build environment, in the kernel tree
+  kernel-run CMD   Run CMD (one shell string) in the build environment, in the
+                   kernel tree: the release toolchain, for one-off module builds
 USAGE
 }
 
@@ -1573,6 +1575,11 @@ cmd_kernel_shell() {
   in_container "exec bash"
 }
 
+cmd_kernel_run() {
+  [[ -n ${1:-} ]] || die "usage: omamobile kernel-run 'CMD'"
+  in_container "set -e; $1"
+}
+
 case "${1:-}" in
   capture) shift; cmd_capture "$@" ;;
   initramfs) shift; cmd_initramfs "$@" ;;
@@ -1586,6 +1593,7 @@ case "${1:-}" in
   flash) shift; cmd_flash "$@" ;;
   push) cmd_push ;;
   kernel-shell) cmd_kernel_shell ;;
+  kernel-run) shift; cmd_kernel_run "$@" ;;
   ''|-h|--help) usage ;;
   *) usage >&2; die "unknown command '$1'" ;;
 esac

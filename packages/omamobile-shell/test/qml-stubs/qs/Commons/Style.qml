@@ -27,6 +27,8 @@ QtObject {
   }
   property int normalBorderWidth: 1
   property color normalFill: "transparent"
+  property bool reduceMotion: false
+  function duration(ms) { return reduceMotion ? 0 : ms }
   function space(px) { return Math.round(px) }
   function pressedFillFor(foreground, accent, urgent) { return Qt.rgba(1, 1, 1, 0.2) }
   function normalFillFor(foreground, accent, urgent) { return Qt.rgba(1, 1, 1, 0.04) }

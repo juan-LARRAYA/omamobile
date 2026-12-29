@@ -103,19 +103,31 @@ cp bin/omamobile "$r/bin/"
 cp "$t/lock" "$r/tools/toolchain.lock"
 : > "$r/kernel/configs/omamobile.config"
 printf 'DEVICE=${DEVICE:-testdev}\nSRC_DIR=%s\nIMAGE=test\nJOBS=1\n' "$t/no-checkout" > "$r/omamobile.conf"
-# shellcheck disable=SC2016 # the stand-in reads its own environment
-printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "$DOCKER_ARGS"\n' > "$t/bin/docker"
-chmod +x "$t/bin/docker"
+# Exercise both builders on every host, as in tests/boot-method.
+cat > "$t/bin/uname" <<'EOF'
+#!/bin/sh
+[ "$1" = -m ] || exec /usr/bin/env -u PATH uname "$@"
+echo "$TEST_ARCH"
+EOF
+cat > "$t/bin/docker" <<'EOF'
+#!/bin/bash
+if [[ ${!#} == '/opt/omamobile/clang/bin/clang --version' ]]; then
+  echo 'Test clang from build image'
+else
+  printf '%s\n' "$@" > "$DOCKER_ARGS"
+fi
+EOF
+chmod +x "$t/bin/docker" "$t/bin/uname"
 mkdir -p "$t/kernel"
 git -C "$t/kernel" init -q
 GIT_COMMITTER_DATE='@1767225600 +0000' GIT_AUTHOR_DATE='@1767225600 +0000' \
   git -C "$t/kernel" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m fixture
 run() {
   env -u CLANG_DIR -u PYTHONHASHSEED -u SOURCE_DATE_EPOCH -u KBUILD_BUILD_TIMESTAMP -u KBUILD_BUILD_USER -u KBUILD_BUILD_HOST \
-    PATH="$t/bin:$PATH" DOCKER_ARGS="$t/args" OMAMOBILE_TOOLCHAIN="$t/cache" WORK="$t/work" \
-    KERNEL_BASE="$t" KERNEL_DIR="$t/kernel" KERNEL_OUT="$t/out" "$@" "$r/bin/omamobile" kernel > "$t/log" 2>&1
+    TEST_ARCH="$1" PATH="$t/bin:$PATH" DOCKER_ARGS="$t/args" OMAMOBILE_TOOLCHAIN="$t/cache" WORK="$t/work" \
+    KERNEL_BASE="$t" KERNEL_DIR="$t/kernel" KERNEL_OUT="$t/out" "$r/bin/omamobile" kernel > "$t/log" 2>&1
 }
-run || fail "omamobile kernel with a stand-in docker"
+run x86_64 || fail "omamobile kernel with a stand-in docker"
 grep -cxF "$t/cache/clang-r1:/opt/omamobile/clang:ro" "$t/args" >/dev/null || fail "the pinned clang is mounted read-only at the fixed path"
 grep -cxF "PATH=/opt/omamobile/clang/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "$t/args" >/dev/null ||
   fail "the clang is first on PATH"
@@ -128,8 +140,22 @@ grep -cxF 'clang source: pinned (tools/toolchain.lock), clang-r1' "$t/out/toolch
 grep -c "$HOME\|$t" "$t/out/toolchain.txt" >/dev/null && fail "toolchain.txt carries no paths"
 echo "ok - bin/omamobile uses the verified pinned clang and fixes the build's identity"
 
+# A local arm64 build takes the image's compiler even with a verified
+# linux-x86 clang in the cache. Check the build invocation and its record.
+: > "$t/args"
+run aarch64 || fail "arm64 kernel build with a stand-in docker"
+grep -cxF "$t/kernel" "$t/args" >/dev/null || fail "no arm64 build in the kernel directory"
+if grep -E ':/opt/omamobile/clang(:|$)' "$t/args" >/dev/null; then
+  fail "the arm64 builder mounted a host clang"
+fi
+grep -cxF 'clang: Test clang from build image' "$t/out/toolchain.txt" >/dev/null ||
+  fail "toolchain.txt has the build image compiler's version"
+grep -cxF 'clang source: build image (arm64 builder)' "$t/out/toolchain.txt" >/dev/null ||
+  fail "toolchain.txt names the build image"
+echo "ok - an arm64 builder uses and records the build image's clang"
+
 # A stamp from another lock (a bumped digest) is not taken as verified
 sed -i "s/^tree clang-r1 $tree_sum/tree clang-r1 $(printf '1%.0s' {1..64})/" "$r/tools/toolchain.lock"
-if run; then fail "kernel ran without any clang"; fi
+if run x86_64; then fail "kernel ran without any clang"; fi
 grep -c 'no clang found' "$t/log" >/dev/null || fail "an unverified pinned clang is not used"
 echo "ok - a pinned clang whose stamp doesn't match the lock is not used"

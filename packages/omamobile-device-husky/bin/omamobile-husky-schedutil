@@ -1,0 +1,18 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Set schedutil's rate_limit_us on every cpufreq policy. 10 ms instead of the
+# kernel's default roughly halves policy0's frequency changes at idle
+# (33 to 18 a second measured on husky, no temperature change).
+# Handles the per-policy tunables (policyN/schedutil) and the global ones
+# (cpufreq/schedutil). Policies not on schedutil are left alone.
+set -u
+root=${OMAMOBILE_CPUFREQ:-/sys/devices/system/cpu/cpufreq}
+value=${OMAMOBILE_SCHEDUTIL_RATE_LIMIT_US:-10000}
+[[ $value =~ ^[0-9]+$ ]] || { echo "rate_limit_us must be a number: $value" >&2; exit 1; }
+rc=0 n=0
+for f in "$root"/policy*/schedutil/rate_limit_us "$root"/schedutil/rate_limit_us; do
+  [[ -f $f ]] || continue
+  if echo "$value" > "$f"; then n=$((n+1)); else echo "could not write $f" >&2; rc=1; fi
+done
+echo "schedutil rate_limit_us=$value on $n file(s)"
+exit $rc

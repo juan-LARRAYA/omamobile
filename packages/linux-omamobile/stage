@@ -39,7 +39,7 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 die() { printf 'stage: %s\n' "$*" >&2; exit 1; }
-REMOTE=${LINUX_OMAMOBILE_REMOTE:-https://github.com/derekross/linux-omamobile.git}
+REMOTE=${LINUX_OMAMOBILE_REMOTE:-https://github.com/omamobile/linux-omamobile.git}
 TAG_RE='^kernel-[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$'
 
 # published TAG COMMIT: the published repository has TAG, pointing at COMMIT

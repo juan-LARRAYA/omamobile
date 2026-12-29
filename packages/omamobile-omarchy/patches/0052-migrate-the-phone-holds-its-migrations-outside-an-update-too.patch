@@ -1,0 +1,26 @@
+# Phone only, not for upstream: omarchy-migrate run outside omamobile-update
+# (Omarchy's login notice about pending migrations, or typed in a terminal)
+# hands over to the phone's stand-in, which holds the migrations a phone must
+# not run and then calls this script back with OMAMOBILE_UPDATE=1. Before, the
+# holds only existed during omamobile-update, so an update cut off between
+# pacman and its migrations left a notice that ran all of them. The hand-over
+# comes after the wait for a running pacman, so the stand-in sees the
+# migrations that transaction installs. --pending and --help don't get here.
+
+diff --git i/bin/omarchy-migrate w/bin/omarchy-migrate
+--- i/bin/omarchy-migrate
++++ w/bin/omarchy-migrate
+@@ -82,6 +82,13 @@
+ 
+ wait_for_pacman_transaction
+ 
++# Omamobile: the phone's stand-in holds the migrations a phone must not run,
++# then calls back in with OMAMOBILE_UPDATE=1.
++phone_migrate=/usr/lib/omamobile-omarchy/update-bin/omarchy-migrate
++if [[ -z ${OMAMOBILE_UPDATE:-} && -x $phone_migrate ]]; then
++  exec "$phone_migrate"
++fi
++
+ mkdir -p "$STATE_DIR"
+ [[ -d $MIGRATIONS_DIR ]] || exit 0
+ 

@@ -1,0 +1,97 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Opt-in systemd-sleep hook for Komodo's dedicated Wi-Fi PCIe host."""
+import sys
+from pathlib import Path
+
+HOST = '13120000.pcie'
+
+
+def matches(path, key):
+    return key in path.read_bytes().split(b'\0')
+
+
+def radio_problem(root, port):
+    """Require one known, unblocked radio below this host, whatever its PCI bus number."""
+    endpoints = list(port.glob('pci*/*:*/*:*/vendor'))
+    if len(endpoints) != 1:
+        return f'{len(endpoints)} PCI endpoints below the host'
+    card = endpoints[0].parent
+    if (card / 'driver').resolve() != root / 'sys/bus/pci/drivers/brcmfmac':
+        return 'radio not bound to brcmfmac'
+    ids = [(card / attr).read_text().strip() for attr in ('vendor', 'device', 'class')]
+    if ids != ['0x14e4', '0x4438', '0x028000']:
+        return 'unexpected radio ' + ':'.join(ids)
+    switches = list(card.glob('ieee80211/phy*/rfkill*'))
+    if len(switches) != 1:
+        return 'no single rfkill switch'
+    state = {field: (switches[0] / field).read_text().strip() for field in ('type', 'soft', 'hard')}
+    if state != {'type': 'wlan', 'soft': '0', 'hard': '0'}:
+        return 'radio blocked or not wlan ({type}, soft {soft}, hard {hard})'.format(**state)
+    return None
+
+
+def set_binding(driver, action):
+    (driver / action).write_text(HOST + '\n')
+
+
+def handle(args, root=Path('/')):
+    if args not in (['check'], ['pre', 'suspend'], ['post', 'suspend']):
+        return
+    post = args[0] == 'post'
+
+    def skip(reason):
+        # check and pre say why they stood aside, so the journal shows it
+        if not post:
+            print(f'Komodo Wi-Fi host skipped: {reason}')
+
+    dt = root / 'sys/firmware/devicetree/base'
+    if not (dt / 'compatible').exists() or not matches(dt / 'compatible', b'google,zumapro-komodo'):
+        return skip('not a Komodo device tree')
+    port = root / 'sys/bus/platform/devices' / HOST
+    driver = root / 'sys/bus/platform/drivers/gs201-pcie'
+    pending = root / 'run/komodo-wifi-sleep.pending'
+    if not port.exists() or (port / 'of_node').resolve() != dt / 'soc/pcie@13120000':
+        return skip('no Wi-Fi PCIe host')
+    if not matches(port / 'of_node/compatible', b'google,zumapro-pcie'):
+        return skip('host is not zumapro-pcie')
+    bound = port / 'driver'
+    if post:
+        if not pending.is_dir():
+            return
+        if not bound.is_symlink():
+            set_binding(driver, 'bind')
+        if bound.resolve() != driver:
+            raise RuntimeError('Wi-Fi host did not rebind')
+        pending.rmdir()
+        print('Komodo Wi-Fi host restored')
+        return
+
+    if pending.exists():
+        return skip('a restore is pending')
+    if bound.resolve() != driver:
+        return skip('host not bound to gs201-pcie')
+    problem = radio_problem(root, port)
+    if problem:
+        return skip(problem)
+    if args[0] == 'check':
+        print('Komodo Wi-Fi host eligible')
+        return
+    # Record ownership before the write. A failed sleep also gets a post hook.
+    pending.mkdir(mode=0o700)
+    try:
+        set_binding(driver, 'unbind')
+        if bound.is_symlink():
+            raise RuntimeError('Wi-Fi host did not detach')
+    except (OSError, RuntimeError):
+        if bound.is_symlink():
+            pending.rmdir()
+        raise
+    print('Komodo Wi-Fi host detached')
+
+
+if __name__ == '__main__':
+    try:
+        handle(sys.argv[1:])
+    except (OSError, RuntimeError) as exc:
+        sys.exit(f'Komodo Wi-Fi sleep: {exc}')

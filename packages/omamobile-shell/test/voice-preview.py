@@ -100,6 +100,8 @@ secs = w.getnframes() / w.getframerate()
 with open(log, "a") as f:
     f.write("%s|%s|%.2f\n" % (" ".join(a for a in args if not a.startswith("/dev/fd/")), cfg.replace("\n", ";"), secs))
 time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
+if secs > float(os.environ.get("FAKE_FAILS_OVER", "999")):
+    sys.exit(1)
 print('Loading audio file: "/dev/stdin"')
 print("Processing %d samples (%.2fs)..." % (w.getnframes(), secs))
 print()
@@ -117,6 +119,80 @@ def env_for(tmp, sleep="0"):
     os.chmod(fake, 0o755)
     env = dict(os.environ, HOME=home, OMAMOBILE_VOXTYPE=fake, FAKE_LOG=os.path.join(tmp, "log"), FAKE_SLEEP=sleep)
     return env, home
+
+
+def limit():
+    assert vp.max_seconds("") == 75, "Voxtype's 60 s when the config says nothing, and the margin"
+    assert vp.max_seconds("[whisper]\nmax_duration_secs = 300\n") == 75, "only [audio]'s"
+    assert vp.max_seconds("[audio]\nmax_duration_secs = 300 # five\n[whisper]\n") == 315
+    assert vp.max_seconds("[audio]\nmax_duration_secs = 10\n") == 75
+    assert vp.max_seconds("[audio]\nmax_duration_secs = 86400\n") == 615, "never open-ended"
+
+
+def loop_keeps_to_the_limit():
+    """The loop on endless silence, with the smallest limit made 1 s: it ends
+    then, or later when the config allows longer recordings."""
+    code = ("import importlib.machinery, importlib.util, sys\n"
+            "loader = importlib.machinery.SourceFileLoader('vp', sys.argv[1])\n"
+            "spec = importlib.util.spec_from_loader('vp', loader)\n"
+            "vp = importlib.util.module_from_spec(spec); loader.exec_module(vp)\n"
+            "vp.MIN_SECONDS, vp.MARGIN = 1, 0\n"
+            "vp.main(['', '--from', sys.argv[2]])\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        env, home = env_for(tmp)
+        open(os.path.join(home, ".local/share/voxtype/models/ggml-tiny.en.bin"), "w").close()
+        quiet = os.path.join(tmp, "quiet.wav")
+        with open(quiet, "wb") as f:
+            f.write(vp.wav_bytes(silence(20)))
+        took = []
+        for config in ("", "[audio]\nmax_duration_secs = 4\n"):
+            with open(os.path.join(home, ".config/voxtype/config.toml"), "w") as f:
+                f.write(config)
+            t0 = time.time()
+            p = subprocess.run([sys.executable, "-B", "-c", code, tool, quiet], env=env, timeout=15)
+            assert p.returncode == 0, p.returncode
+            took.append(time.time() - t0)
+        assert 1 <= took[0] < 3.5 and 4 <= took[1] < 8, took
+
+
+def audio_since():
+    cap = vp.Capture()
+    cap.pcm.extend(tone(1) + silence(1))
+    assert cap.since(0) == tone(1) + silence(1)
+    assert cap.since(RATE) == silence(1) and len(cap.pcm) == RATE * vp.BYTES, "the first second is dropped"
+    cap.pcm.extend(tone(1))
+    assert cap.since(RATE) == silence(1) + tone(1), "asking again drops nothing"
+    assert cap.since(2 * RATE) == tone(1)
+
+
+def two_commits():
+    """Past the second commit the chunks still start where the last ended."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env, home = env_for(tmp)
+        open(os.path.join(home, ".local/share/voxtype/models/ggml-tiny.en.bin"), "w").close()
+        pcm = (tone(6.9) + silence(0.5)) * 3
+        r = subprocess.run([sys.executable, tool, "--from", "-", "--speed", "4"], input=vp.wav_bytes(pcm), env=env,
+                           stdout=subprocess.PIPE, timeout=60)
+        lines = [json.loads(l) for l in r.stdout.decode().splitlines()]
+        assert lines[-1]["secs"] > 20, "seconds count from the start of the recording: %s" % lines[-1]
+        assert lines[-1]["text"].startswith("w7 w7 "), [l["text"] for l in lines]
+        log = open(env["FAKE_LOG"]).read().splitlines()
+        assert all(float(l.split("|")[2]) <= vp.COMMIT + 0.5 for l in log), log
+
+
+def failing_passes():
+    """Passes that fail once the chunk is long: it must not grow for ever, and
+    the words after it come through again."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env, home = env_for(tmp)
+        env["FAKE_FAILS_OVER"] = "5"
+        open(os.path.join(home, ".local/share/voxtype/models/ggml-tiny.en.bin"), "w").close()
+        r = subprocess.run([sys.executable, tool, "--from", "-", "--speed", "8"], input=vp.wav_bytes(tone(40)), env=env,
+                           stdout=subprocess.PIPE, timeout=60)
+        log = open(env["FAKE_LOG"]).read().splitlines()
+        assert max(float(l.split("|")[2]) for l in log) < 2.5 * vp.COMMIT, log
+        lines = r.stdout.decode().splitlines()
+        assert lines and json.loads(lines[-1])["secs"] > 16, lines
 
 
 def whole_loop():
@@ -246,7 +322,7 @@ def the_kernels_limit():
     assert 0.5 < time.time() - t0 < 4, time.time() - t0
     src = open(tool).read()
     run = src[src.index("def run(args):"):]
-    assert "arm_limit(MAX_SECONDS + LIMIT_MARGIN)" in run and run.index("arm_limit(") < run.index("cap.from_mic()"), \
+    assert "arm_limit(limit + LIMIT_MARGIN)" in run and run.index("arm_limit(") < run.index("cap.from_mic()"), \
         "the limit is armed before the microphone is opened"
 
 
@@ -255,6 +331,11 @@ check("the chunk plan: a pass per step of new audio, a commit past 8 s", plannin
 check("audio: the cut in the pause, silence, the WAV", audio)
 check("text: Whisper's tags out, the transcript from voxtype's output", text)
 check("the whole loop against a fake voxtype", whole_loop)
+check("the limit follows Voxtype's longest recording", limit)
+check("the loop keeps to that limit", loop_keeps_to_the_limit)
+check("the audio before the last commit is dropped", audio_since)
+check("a second commit starts where the first ended", two_commits)
+check("a chunk that keeps failing is given up", failing_passes)
 check("SIGTERM stops a pass under way", stops_at_once)
 check("SIGTERM stops a loop that only waits, whenever it lands", stops_whenever)
 check("the stop handler takes no lock", handler_takes_no_lock)

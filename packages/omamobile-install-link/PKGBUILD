@@ -8,7 +8,7 @@
 # image built for the link carries (tools/build-rootfs --install-link).
 #
 # Source: the daemon and the gadget script are the installer's
-# (github.com/derekross/omamobile-installer, MIT), GitHub's archive of the
+# (github.com/omamobile/omamobile-installer, MIT), GitHub's archive of the
 # commit in source.conf, pinned by its SHA-256; patches/ applies on top until
 # the installer has them. cargo fetches the crates (Cargo.lock pinned) in
 # prepare() and builds offline. Everything else is this directory's.
@@ -17,7 +17,7 @@ pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
 pkgdesc="Omamobile install link: the phone finishes its setup with the installer, over USB"
 arch=(aarch64)
-url="https://github.com/derekross/omamobile"
+url="https://github.com/omamobile/omamobile"
 license=(MIT)
 # systemd: the units, systemctl, systemd-run, systemd-inhibit; util-linux:
 # mount, umount, mountpoint (the gadget script); python: the session agent;
@@ -30,7 +30,7 @@ makedepends=(cargo patch)
 checkdepends=(python systemd)
 options=('!debug' '!lto')
 _commit=$(sed -n 's/^COMMIT=//p' "${startdir:-.}/source.conf")
-source=("omamobile-installer-$_commit.tar.gz::https://github.com/derekross/omamobile-installer/archive/$_commit.tar.gz")
+source=("omamobile-installer-$_commit.tar.gz::https://github.com/omamobile/omamobile-installer/archive/$_commit.tar.gz")
 sha256sums=("$(sed -n 's/^SHA256=//p' "${startdir:-.}/source.conf")")
 
 prepare() {

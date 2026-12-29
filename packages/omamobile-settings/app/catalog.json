@@ -18,6 +18,27 @@
         "requires": "charge"
       },
       {
+        "id": "accessibility",
+        "title": "Accessibility",
+        "detail": "Text size and animations",
+        "icon": "display",
+        "page": "accessibility"
+      },
+      {
+        "id": "apps",
+        "title": "Apps",
+        "detail": "Installed apps, open them, package and version",
+        "icon": "system",
+        "page": "apps"
+      },
+      {
+        "id": "services",
+        "title": "Services",
+        "detail": "What runs behind Wi-Fi, Bluetooth, sound and cellular",
+        "icon": "system",
+        "page": "services"
+      },
+      {
         "id": "about",
         "title": "About this device",
         "detail": "System, software and storage",
@@ -28,6 +49,29 @@
   },
   "about": {
     "title": "About this device",
+    "rows": [
+      {
+        "id": "credits",
+        "title": "Credits",
+        "detail": "The people who work on Omamobile",
+        "icon": "system",
+        "page": "credits"
+      },
+      {
+        "id": "disclaimer",
+        "title": "Disclaimer",
+        "detail": "Project status, support and licence",
+        "icon": "system",
+        "page": "disclaimer"
+      }
+    ]
+  },
+  "credits": {
+    "title": "Credits",
+    "rows": []
+  },
+  "disclaimer": {
+    "title": "Disclaimer",
     "rows": []
   },
   "display": {
@@ -36,6 +80,18 @@
   },
   "battery": {
     "title": "Battery",
+    "rows": []
+  },
+  "accessibility": {
+    "title": "Accessibility",
+    "rows": []
+  },
+  "apps": {
+    "title": "Apps",
+    "rows": []
+  },
+  "services": {
+    "title": "Services",
     "rows": []
   }
 }

@@ -85,6 +85,8 @@ class LinkTests(unittest.TestCase):
         link_module = self.root / 'pcie-gs201-cp.ko'
         link_module.write_bytes(b'\x7fELF\0' + (b'\0016sleep refused before the freeze: link %s, PHY %s\n'
                                                 if kernel_ok else b'\0016modem PCIe ch0 bring-up\n'))
+        compatible = self.root / 'compatible'
+        compatible.write_bytes(b'google,gs201\0')
         sysfs = self.root / 'sys'
         sysfs.mkdir()
         if loaded is not None:
@@ -129,6 +131,7 @@ class LinkTests(unittest.TestCase):
                    OMAMOBILE_MODEM_SUSPEND_RUNBOOK=str(self.root / 'suspend-runbook'),
                    OMAMOBILE_MODEM_SUSPEND_VERIFIED=str(self.root / 'suspend-verified'),
                    OMAMOBILE_MODEM_SUSPEND_DISABLE=str(self.root / 'suspend-disable'),
+                   OMAMOBILE_MODEM_DT_COMPATIBLE=str(compatible),
                    OMAMOBILE_MODEM_LINK_MODULE=str(link_module),
                    NO_LOCK='' if lock else '1')
         if verified:

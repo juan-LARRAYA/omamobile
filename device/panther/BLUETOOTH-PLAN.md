@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Pixel 7 (panther) Bluetooth: the BCM4389 on the APM UART
 
-Status (2026-11-16): BT0 to BT3 passed on 2026-11-01. The kernel side merged as [linux-omamobile#196](https://github.com/derekross/linux-omamobile/pull/196), and the options for BLE mice and headphone buttons as omamobile#304. The package side, Bluetooth up at boot with the phone's own firmware and address (BT3, a local build numbered 0.1.7), is a pull request to come, with the address rule's fix from #423. With it the shell's panel, a BLE mouse and headphones (A2DP, AVRCP) work. `BT_RFCOMM` is left out of #304 (the headset profile, below).
+Status (2026-12-18): BT0 to BT3 passed on 2026-11-01. The kernel side merged as [linux-omamobile#196](https://github.com/omamobile/linux-omamobile/pull/196), and the options for BLE mice and headphone buttons as omamobile#304. The package side, Bluetooth up at boot with the phone's own firmware and address (BT3, first proven on a local build numbered 0.1.7), is device-panther 0.1.20, with the address rule's fix from #423 and #1079 already in it. With it the shell's panel, a BLE mouse and headphones (A2DP, AVRCP) work. `BT_RFCOMM` is left out of #304 (the headset profile, below).
 
 The Pixel 7 has the same Broadcom BCM4389 as the Pixel 7 Pro, with the
 same wiring. The Pixel 7 Pro's Bluetooth works through upstream `hci_bcm`
@@ -157,6 +157,27 @@ file deleted, and the phone rebooted on the same kernel. After the reboot:
 user's `looknfeel.lua` by omamobile-shell's setup). With `invisible` off
 at runtime and `hide_on_touch` kept on, the arrow showed while the mouse
 moved and hid at the first touch.
+
+### 2026-12-18: BT3 again, from the package (device-panther 0.1.20)
+
+The 0.1.7 files from BT3 were never packaged, so a second Pixel 7
+had Bluetooth only through hand-written copies in `/etc`.
+Those were deleted, device-panther 0.1.20 installed, and the phone
+rebooted on `7.3.0-rc6-omamobile-push1-g39da8d21f2a6`. After the reboot,
+with nothing of the old files left:
+- The patch went in with `patchram_nowait` from the package's
+  `omamobile-bluetooth.conf`: `BCM 'brcm/BCM.google,gs201-panther.hcd'
+  Patch` at 6.0 s, `BCM (003.002.009) build 0203` at 13.4 s. Without the
+  option this phone fails the same way the 7 Pro does, `command 0xfc4c tx
+  timeout` then `Patch failed (-110)`.
+- `omamobile-bt-addr@hci0`, started by the udev rule, exited 0, and the
+  controller carried the bootloader's address, not the `43:89:` one.
+- No failed units in the boot.
+
+Not covered here: the rule matching only the controller (DEVTYPE host) is
+#423's and #1079's form, taken as read rather than retested with a
+connection; and headset calls, suspend and power are still untested on
+this phone.
 
 ### 2026-11-02: the headset profile and WirePlumber's switch
 

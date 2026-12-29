@@ -107,6 +107,7 @@ source "$LIB/descriptor.sh"
 
 COMMAND=
 RELEASE=
+NO_MODULES=
 # The last result, for omamobile-update's restart step and `status`. Only
 # commands that may write record; a dry run or a preflight records nothing.
 record() {
@@ -594,7 +595,10 @@ do_write() {
       rm -f "$STATE/incomplete"
       # Also after a rollback: the slot holds the saved set now, whoever put
       # it there (bin/omamobile flash from a copy of previous/, say)
-      [[ $mode != rollback ]] || restore_modules
+      if [[ $mode == rollback ]]; then
+        restore_modules || die "slot ${SLOT^^} holds $RELEASE, but $NO_MODULES. Free some space and run the rollback again before restarting"
+        keep_modules
+      fi
       finish_current "$src"
       record identical "slot ${SLOT^^} already holds ${RELEASE:-these images}"
     fi
@@ -609,7 +613,14 @@ do_write() {
     [[ -z $why ]] || refuse "$why"
   fi
   confirm "${changed[*]}"
-  [[ $mode != write ]] || save_previous
+  # Before the images: a kernel without its modules has no touch or Wi-Fi.
+  # A slot that is half written already gets its images all the same.
+  if [[ $mode == write ]]; then
+    save_previous
+  elif ! restore_modules; then
+    [[ -e $STATE/incomplete ]] || refuse "$NO_MODULES"
+    note "$NO_MODULES. Slot ${SLOT^^} is half written, so its images are written anyway"
+  fi
   printf '%s %s\n' "$mode" "${RELEASE:-?}" > "$STATE/incomplete"
   sync
   for img in "${changed[@]}"; do write_one "$img" "$src/$img.img"; done
@@ -623,8 +634,9 @@ do_write() {
     finish_current "$src"
     rm -rf "$STATE/next"
   else
-    restore_modules
+    keep_modules
     finish_current "$src"
+    [[ -z $NO_MODULES ]] || die "slot ${SLOT^^} holds ${RELEASE:-the previous images}, but $NO_MODULES. Free some space and run the rollback again before restarting"
   fi
   sync
   record written "slot ${SLOT^^} now holds ${RELEASE:-the previous images}; restart to boot it"
@@ -646,9 +658,16 @@ rollback_hold_note() {
 
       sudo sed -i '/^\[options\]/a IgnorePkg = linux-omamobile' /etc/pacman.conf
 
-    and remove that line again to take kernel updates. Or install the older
-    package from the cache (sudo pacman -U /var/cache/pacman/pkg/linux-omamobile-<version>-aarch64.pkg.tar.zst),
-    which writes it to slot ${SLOT^^} through this hook and leaves nothing to hold.
+    and remove that line again to take kernel updates.
+
+    To have pacman own this kernel again, install its package from the cache.
+    Its modules are already in place and belong to no package, so pacman needs
+    to be told to take them over:
+
+      sudo pacman -U --overwrite '/usr/lib/modules/${RELEASE:-<release>}/*' /var/cache/pacman/pkg/linux-omamobile-<version>-aarch64.pkg.tar.zst
+
+    Keep the IgnorePkg line then too: without it the next update installs the
+    newer kernel again.
 EOF
 }
 
@@ -664,20 +683,33 @@ finish_current() {
   mv "$STATE/current.new" "$STATE/current"
 }
 
-# After a rollback the saved release's modules go back into place (pacman
-# removed them with the old package), named in .omamobile-next so the
-# module cleanup (omamobile-omarchy) keeps them.
+# For a rollback the saved release's modules go back into place (pacman
+# removed them with the old package). They get their name only when all of
+# them are there, so a copy cut short is never taken for the whole tree.
+# Returns 1, with the reason in NO_MODULES, when they can't be copied.
 restore_modules() {
-  local rel=$RELEASE
+  local rel=$RELEASE new=$MODULES/.$RELEASE.new
+  NO_MODULES=
   [[ -n $rel && -d $STATE/previous/modules/$rel ]] || { note "no saved modules to restore"; return 0; }
   if [[ -d $MODULES/$rel ]]; then
     note "$MODULES/$rel is still there"
   else
-    cp -a "$STATE/previous/modules/$rel" "$MODULES/$rel"
+    rm -rf "$new"
+    if ! { cp -a "$STATE/previous/modules/$rel" "$new" && sync && mv "$new" "$MODULES/$rel"; }; then
+      rm -rf "$new"
+      NO_MODULES="the modules of $rel could not be copied to $MODULES (is the storage full?)"
+      return 1
+    fi
     "$DEPMOD" -a "$rel" || note "depmod -a $rel failed; run it before restarting"
     say "Modules of $rel restored"
   fi
-  printf '%s\n' "$rel" > "$MODULES/.omamobile-next"
+}
+
+# The slot holds the saved release: name it in .omamobile-next, so the module
+# cleanup (omamobile-omarchy) keeps its modules.
+keep_modules() {
+  [[ -n $RELEASE && -d $MODULES/$RELEASE ]] || return 0
+  printf '%s\n' "$RELEASE" > "$MODULES/.omamobile-next"
 }
 
 # ---------------------------------------------------------------- commands

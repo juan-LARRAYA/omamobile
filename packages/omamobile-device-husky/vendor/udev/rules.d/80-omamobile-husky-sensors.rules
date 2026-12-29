@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Omamobile: start the sensor proxy (omamobile-sensors) when the AoC's USF
+# node appears (ACTION!="remove", so a change event keeps the systemd tag).
+# Its unit has ConditionPathExists=/dev/acd-com.google.usf, so a start at
+# boot before the node exists is skipped and never retried; this rule
+# gives it the retry. Matched on the node name only. There is no iio
+# device on husky (the sensors come through the AoC), so no iio-sensor-proxy
+# or mount-matrix entry belongs here.
+ACTION!="remove", KERNEL=="acd-com.google.usf", TAG+="systemd", ENV{SYSTEMD_WANTS}+="omamobile-sensor-proxy.service"

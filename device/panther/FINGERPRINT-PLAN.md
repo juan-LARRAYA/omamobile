@@ -3,7 +3,9 @@
 
 Status (2026-11-07): **P1 to P5 passed on the phone** (section 5): a finger
 enrolled and the lock screen unlocked with it, also after a reboot with the
-unit starting the stack by itself. The sensor is the 7 Pro's; the panel and
+unit starting the stack by itself. A second Pixel 7 passed the same gates
+on 2026-12-20 (section 6), with an all-zero `mfg_data` and a non-empty
+TDP. The sensor is the 7 Pro's; the panel and
 the touchscreen are not. linux-omamobile#207 (merged 2026-11-07)
 describes the sensor, its supply and pins, all disabled; this repo adds the
 two bring-up overlays and the Pixel 7 to `omamobile-fingerprint` and
@@ -163,3 +165,59 @@ blacklisted here as on the 7 Pro, and `omamobile-aoc-start` loads them
 behind its hang marker. A bring-up with only the fingerprint overlays (no
 AoC overlay) loads them by hand: `modprobe -a trusty_core trusty_log
 trusty_ipc trusty_virtio`.
+
+## 6. A second Pixel 7 (2026-12-20)
+
+A second phone, a Pixel 7 on stock `CP3A.261005.002.A1` in slot A, ran the
+same gates with omamobile-fingerprint 0.1.23 from the channel and Google's
+files from its own factory image (`extract-fingerprint-vendor -d panther`:
+146 files). Kernel `7.3.0-rc6-omamobile-push1-g0c90f8045b6c`, a local build:
+linux-omamobile#181 as it is now, an earlier revision of #438 (60/90 Hz),
+and #263's local HBM commit cherry-picked on top (two adjacent lines to
+merge, both kept). Overlays as section 3 says, with the AoC's and the
+modem's.
+
+| Gate | Result |
+|---|---|
+| LHBM | By hand at 90 Hz: "LHBM gamma" at the first on, the circle over the sensor, "local HBM timed out" after 3 s |
+| P1 | `fingerprint` `disabled`, no `vdd_udfps`, no `/dev/goodix_fp` |
+| P2 | Trusty already up through the AoC: "trusty version: Project: cloudripper", `/dev/trusty-ipc-dev0` |
+| P3 | keymaster, gatekeeper and apploader "open", no kernel line |
+| P4 | `tools/fingerprint-capture --watchdog goodix`: "irq 150, supply switched, netlink 25". `vdd_udfps` off with 0 users, on with 1 while `/dev/goodix_fp` was open, off with 0 after. Of the 62 regulators only that one changed, and all matched the start afterwards |
+| P5 | `tools/nv-backup --check` SAME before and after. `omamobile-fp` masked before Google's files went in, then unmasked and started once: both read-only copies, `storageproxyd`, "g7.app loaded", KeyMint, Gatekeeper, the HAL and the bridge. Sensor at (540, 1713), radius 100. Two thumbs enrolled; the lock screen unlocked on the first touch 6 times out of 6, the last after a reboot with the unit starting the stack by itself; 5 tries with two unenrolled fingers, all `NOMATCH` |
+
+**What differs from the first Pixel 7:**
+
+- **TDP isn't empty.** `persist:/ss/0` is 5,238,784 bytes dated January
+  2024, so stock's Trusty had committed TDP on this phone (the first phone's
+  was a 0-byte file, section 5). The runner served its read-only copy and
+  recorded its hash as for the 7 Pro; `persist` read SAME afterwards.
+- **`mfg_data` is all zeros** (3,358,720 bytes, no non-zero byte), and the
+  HAL logs, at every start, "injectMtCali No SA calibration present" and
+  `GF_ERROR_INVALID_DATA`, the lines in #981. Even so, the HAL took its
+  data from the sensor ("update new otp data to HAL storage",
+  `vendor.gf.cali.state = 1`), and both enrolment and matching worked. So
+  an empty `mfg_data` and that line don't by themselves stop a Pixel 7 from
+  matching. Whether the 7 Pro differs isn't known here.
+
+**Two things to watch:**
+
+- **`allow_lhbm` has to be on before enrolling.** It was off after the LHBM
+  test: the module was loaded before the package's modprobe file, and the
+  test set it back to N. Every touch then gave "LHBM on refused (Operation
+  not permitted)", and the HAL gave `GF_ERROR_ACQUIRED_IMAGER_DIRTY`
+  ("Couldn't read your fingerprint"). After
+  `echo Y > /sys/module/panel_samsung_s6e3fc3/parameters/allow_lhbm`,
+  enrolment worked. From the next boot on, the package's modprobe file sets
+  it.
+- **A permanent lockout after five misses, as on the 9a (#826, #958).** The
+  five `NOMATCH` came in 7 s of three touches: the lock screen asks again
+  at once while the finger is still down. Then there was `LOCKOUT -1` and
+  `onLockoutPermanent`, with no timed lockout first. The lock showed
+  "Fingerprint reader: Unavailable" and the PIN unlocks didn't clear it.
+  `omamobile-fp-ctl resetlockout` did ("resetLockout", `OK`), and the next
+  touch matched.
+
+Not run: a finger held past the 3 s LHBM timeout during enrolment, the
+circle at 60 Hz on this phone, sudo through `pam_fprintd`, and the reader
+across suspend.

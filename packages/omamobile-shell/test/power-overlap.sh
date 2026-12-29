@@ -6,6 +6,14 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/bin" "$t/run"
 export XDG_RUNTIME_DIR="$t/run" T="$t"
+# Under qemu-user (arm64 builds on x86, where this shell's cmdline starts with
+# qemu-aarch64) the first press's 30 lock-status polls take about 5 s instead of
+# 3 s (measured), so it held the press lock 7.8 s and the second press's 5 s wait
+# gave up. There the stand-in lock reports secure once the lock has run, so the
+# polls stop at once. Native runs keep polling the full 3 s.
+QEMU_SECURE=
+[[ $(tr '\0' ' ' 2>/dev/null </proc/$$/cmdline) =~ ^/[^\ ]*/qemu-aarch64(-static)?\  ]] && QEMU_SECURE=1
+export QEMU_SECURE
 echo 512 >"$t/brightness"; echo true >"$t/dpms"
 cat >"$t/bin/hyprctl" <<'STUB'
 #!/bin/bash
@@ -14,6 +22,7 @@ STUB
 cat >"$t/bin/omarchy-shell" <<'STUB'
 #!/bin/bash
 [[ $2 == isLocked ]] && echo false
+[[ $1 == lock && $2 == status && -n $QEMU_SECURE && -e $T/locking ]] && echo '{"secure":true}'
 exit 0
 STUB
 cat >"$t/bin/omarchy-hw-display" <<'STUB'

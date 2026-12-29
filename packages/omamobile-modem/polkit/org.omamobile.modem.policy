@@ -8,7 +8,7 @@
      when this boot's modem never started. -->
 <policyconfig>
   <vendor>Omamobile</vendor>
-  <vendor_url>https://github.com/derekross/omamobile</vendor_url>
+  <vendor_url>https://github.com/omamobile/omamobile</vendor_url>
   <action id="org.omamobile.modem.switch">
     <description>Turn the modem on or off</description>
     <message>Authentication is required to turn the modem on or off</message>

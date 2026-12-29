@@ -5,7 +5,7 @@ Hardware: MediaTek Helio P22T (`MT6765`) + `MT6357` PMIC, 1200x1920 DSI panel (`
 
 Kernel tree (external fork): [`TMartinPPC/android-kernel-mt6765-rabbitr1` (`achilles6` branch, commit `a4376ad5c`)](https://github.com/TMartinPPC/android-kernel-mt6765-rabbitr1/tree/a4376ad5c), based on `haretic/android-kernel-mt6765-rabbitr1` (`7.3.5-android17-0-r1`, carrying MT6765 CONSYS/PowerVR/display drivers). Built out-of-tree by merging `device/achilles6/kernel.config` on top of `rabbit_r1_defconfig` (`scripts/kconfig/merge_config.sh`) and running `make ARCH=arm64 LLVM=1 Image.gz mediatek/mt6765-lenovo-tb-x606f.dtb` (rather than `bin/omamobile kernel`, which merges onto generic `defconfig` and the shared fragment).
 
-Non-A/B `CONTRIBUTING.md` §3.1 tracking issue: [#1071](https://github.com/derekross/omamobile/issues/1071).
+Non-A/B `CONTRIBUTING.md` §3.1 tracking issue: [#1071](https://github.com/omamobile/omamobile/issues/1071).
 
 ## Pre-Flash Backup and Write History (`CONTRIBUTING.md` §3.1)
 

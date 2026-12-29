@@ -7,9 +7,14 @@ import subprocess
 import sys
 import time
 
+# How long a step may take before it counts as hung, in seconds. Generous,
+# because check() also runs under qemu-user on the publish machine, where one
+# D-Bus call took more than 2 s (2026-12-19) and stopped the nightly publish.
+LIMIT = 60
+
 binary = sys.argv[1]
 expected_version = (Path(__file__).resolve().parents[1] / 'version').read_text().strip()
-version = subprocess.run([binary, '--version'], capture_output=True, text=True, timeout=5)
+version = subprocess.run([binary, '--version'], capture_output=True, text=True, timeout=LIMIT)
 assert version.returncode == 0
 assert version.stdout.strip().endswith(' ' + expected_version), version.stdout
 application = subprocess.Popen(
@@ -24,12 +29,12 @@ def call(method, *arguments):
         ['dbus-send', '--session', '--print-reply=literal',
          '--dest=org.omamobile.Settings', '/Settings',
          'org.omamobile.Settings.' + method, *arguments],
-        capture_output=True, text=True, timeout=2,
+        capture_output=True, text=True, timeout=LIMIT,
     )
 
 
 try:
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + LIMIT
     while True:
         reply = call('Open', 'string:about')
         if reply.returncode == 0:
@@ -43,7 +48,7 @@ try:
     assert re.search(r'\bboolean\s+false\b', unknown.stdout)
     second = subprocess.run(
         [binary, '--page', 'about'],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=LIMIT,
     )
     assert second.returncode == 0
     assert application.poll() is None

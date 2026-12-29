@@ -61,6 +61,10 @@ from voice_audio import AudioRefused, VoiceAudio, aoc_card
 # down after a bearer drop until a reboot.
 RING_LIMIT = 120
 
+# How many shown texts (each part of a long one counts) are remembered, to spot
+# a repeat from the network. A count, as the clock may be wrong at boot.
+SHOWN_LIMIT = 1000
+
 STATES = {0: 'active', 1: 'held', 2: 'dialing', 3: 'ringing-out', 4: 'ringing-in', 5: 'waiting',
           6: 'terminated', 7: 'held', 8: 'active'}
 RATS = {0: '', 1: 'GPRS', 2: 'EDGE', 3: 'UMTS', 9: 'HSDPA', 10: 'HSUPA', 11: 'HSPA',
@@ -166,6 +170,7 @@ def database(path):
     db.executescript('''
       CREATE TABLE IF NOT EXISTS received (id TEXT PRIMARY KEY, number TEXT, text TEXT, timestamp TEXT, consumed INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS imported (id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS shown (digest TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS parts (id TEXT PRIMARY KEY, sender TEXT, reference INTEGER, total INTEGER, seq INTEGER, text TEXT, timestamp TEXT, received REAL);
       CREATE TABLE IF NOT EXISTS outgoing (id TEXT PRIMARY KEY, digest TEXT, state TEXT, error TEXT, completed INTEGER DEFAULT 0);
     ''')
@@ -177,6 +182,14 @@ def database(path):
     db.execute("UPDATE outgoing SET state='unknown', error='Delivery uncertain after service restart; check with the recipient' WHERE state='sending'")
     db.commit()
     return db
+
+
+def sms_digest(number, timestamp, concat, text, data):
+    """The same for each delivery of one text: the modem's reference and the
+    service-centre prefix can differ, the service centre's timestamp doesn't.
+    An unreadable timestamp became the time of arrival, so it never matches.
+    Two equal texts from one sender in the same second can't be told apart."""
+    return hashlib.sha256(json.dumps([number, timestamp, concat, text, data]).encode()).hexdigest()
 
 
 # IND_REG_FAILED (stock ProtocolRegistrationFailedAdapter): 0x08 PLMN (6
@@ -201,7 +214,7 @@ def operator_name(payload):
     names = [payload[a:b].split(b'\0', 1)[0].decode('utf-8', 'replace').strip()
              for a, b in ((6, 38), (38, 102))]
     good = [n for n in names if n and n.isprintable()]
-    return dict(plmn=plmn if plmn.isdigit() else '', name=good[0] if good else '')
+    return dict(plmn=plmn if plmn.isdigit() else '', operator=good[0] if good else '')
 
 
 def internet_dropped(payload, response=None):
@@ -306,7 +319,7 @@ class Service:
         self.audio_error = ''
         self.muted = False
         self.pending = None
-        self.hangup_deadline = None
+        self.release_by = {}  # call ID: (deadline, True for a set-up), see expect_release()
         self.release_unconfirmed = False
         self.screen_on = None
         self.next_screen_check = 0
@@ -409,6 +422,17 @@ class Service:
     def live(self):
         return [c for c in self.calls.values() if c['state'] != 'terminated']
 
+    def expect_release(self, call, setup=False):
+        """The radio goes off if this call isn't resolved in 12 seconds.
+
+        After a hang-up only the end of that call resolves it. After a dial
+        or an answer with no reply (setup) the outcome is just unknown, so
+        news that the call goes on resolves it too. Kept per call: with two
+        calls, the end of one says nothing about the other."""
+        if setup and call['id'] in self.release_by:
+            return  # a hang-up is already waited for
+        self.release_by[call['id']] = (time.monotonic() + 12, setup)
+
     def save_calls(self):
         # A restart must not silently abandon a possibly connected call.
         path = paths.RUN / 'active.json'
@@ -423,6 +447,10 @@ class Service:
         self.calls[call['id']] = call
         self.save_calls()
         return call
+
+    def remember_shown(self, digests):
+        self.db.executemany('INSERT OR IGNORE INTO shown VALUES (?)', [(d,) for d in digests])
+        self.db.execute('DELETE FROM shown WHERE rowid <= (SELECT MAX(rowid) FROM shown) - ?', (SHOWN_LIMIT,))
 
     def ingest(self, path):
         key = path.stem
@@ -439,7 +467,10 @@ class Service:
             concat = sms.pop('concat')
             data = sms.pop('data').hex()
             sms.pop('port')
-            if concat:
+            digest = sms_digest(sms['number'], sms['timestamp'], concat, sms['text'], data)
+            if self.db.execute('SELECT 1 FROM shown WHERE digest=?', (digest,)).fetchone():
+                print('SMS delivered again; already shown', flush=True)
+            elif concat:
                 ref, total, seq = concat
                 self.db.execute('INSERT OR IGNORE INTO parts(id,sender,reference,total,seq,text,timestamp,received,data) VALUES (?,?,?,?,?,?,?,?,?)',
                                 (key, sms['number'], ref, total, seq, sms['text'], sms['timestamp'], time.time(), data))
@@ -453,9 +484,14 @@ class Service:
                     self.db.execute('INSERT OR IGNORE INTO received(id,number,text,timestamp,data) VALUES (?,?,?,?,?)',
                                     (key, sms['number'], sms['text'], sms['timestamp'], data))
                     self.db.execute('DELETE FROM parts WHERE sender=? AND reference=? AND total=?', (sms['number'], ref, total))
+                    # Only now: a part repeated while others are missing must
+                    # still count as fresh for the 24 hours above.
+                    self.remember_shown(sms_digest(p['sender'], p['timestamp'], (ref, total, p['seq']), p['text'], p['data'])
+                                        for p in by_seq.values())
             else:
                 self.db.execute('INSERT OR IGNORE INTO received(id,number,text,timestamp,data) VALUES (?,?,?,?,?)',
                                 (key, sms['number'], sms['text'], sms['timestamp'], data))
+                self.remember_shown([digest])
         self.db.execute('INSERT OR IGNORE INTO imported VALUES (?)', (key,))
         self.db.commit()
 
@@ -465,8 +501,15 @@ class Service:
         self.indication_counts[key] = self.indication_counts.get(key, 0) + 1
         if ident in (0x010c, 0x010d, 0x0d1e, 0x0d20):
             reference = persist_sms(packet)
-            self.client.request(0x0d1d if ident >= 0x0d00 else 0x0102, struct.pack('<IBI', 1, reference, 0))
-            print('SMS stored and acknowledged', flush=True)
+            try:
+                self.client.request(0x0d1d if ident >= 0x0d00 else 0x0102, struct.pack('<IBI', 1, reference, 0))
+                print('SMS stored and acknowledged', flush=True)
+            except (ModemError, TimeoutError) as error:
+                # The message is safe on disk. Without the acknowledgement
+                # the network may send it again; that's no reason to end
+                # calls and SMS for the rest of the boot.
+                print('SMS stored; the acknowledgement failed:',
+                      f'modem error {error.error}' if isinstance(error, ModemError) else 'no reply', flush=True)
             for path in paths.INBOX.glob('*.sit'):
                 self.ingest(path)
             self.publish()
@@ -553,6 +596,8 @@ class Service:
             # No auto-answer: a client presents the call and the user answers.
             self.new_call(caller, 'incoming', 'ringing-in', mid)
             print('Incoming call ringing', flush=True)
+            # Now, not at the loop's next turn: a data setup holds the loop.
+            self.broadcast()
         elif ident == 0x0d04:
             kind, mid, state, cause = call_status(packet)
             if kind != 1:
@@ -568,10 +613,17 @@ class Service:
             call['since'] = time.time()
             if state == 6:
                 call['reason'] = 'terminated' if cause == 16 else 'error'
+                self.release_by.pop(call['id'], None)
                 if not self.live():
                     self.audio_stop()
-                    self.hangup_deadline = None
+            elif self.release_by.get(call['id'], (0, False))[1] and \
+                    call['state'] in ('dialing', 'ringing-out', 'active', 'held'):
+                # The dial or the answer with no reply did go through. A call
+                # that only rings on says nothing about the answer, and under
+                # a pending dial it's another call.
+                del self.release_by[call['id']]
             self.save_calls()
+            self.broadcast()
 
     def answer_carrier_request(self):
         if not self.manifest_setting:
@@ -689,15 +741,19 @@ class Service:
             self.sim = sim_status(self.client.request(0x0200, timeout=5))
         except (ModemError, TimeoutError, ValueError) as error:
             print('SIM status poll failed:', type(error).__name__, flush=True)
+        raw_radio = None
         try:
             value = self.client.request(0x0801, timeout=5)
             if len(value) >= 4:
-                self.radio = RADIO.get(struct.unpack_from('<I', value)[0], 'unknown')
+                raw_radio = struct.unpack_from('<I', value)[0]
+                self.radio = RADIO.get(raw_radio, 'unknown')
         except (ModemError, TimeoutError) as error:
             print('Radio state poll failed:', type(error).__name__, flush=True)
+        registered = False
         try:
             ps = self.client.request(0x0701, timeout=5)
             if len(ps) >= 4:
+                registered = ps[0] in (1, 5)
                 self.net['reg'] = {0: 'not-registered', 1: 'home', 2: 'searching', 3: 'denied',
                                    5: 'roaming'}.get(ps[0], 'unknown')
                 self.net['rat'] = RATS.get(ps[3], str(ps[3]))
@@ -713,6 +769,10 @@ class Service:
                 self.net.update(operator='', plmn='')
         except (ModemError, TimeoutError, ValueError) as error:
             print('Status poll failed:', type(error).__name__, flush=True)
+        # The S5400 answers GET_RADIO_POWER with 1 (STOP_NETWORK) at AT+CFUN=1
+        # while registered. Only this poll's own reads count, not a stale reg.
+        if raw_radio == 1 and registered:
+            self.radio = 'on'
         self.publish()
 
     def pump(self):
@@ -721,7 +781,8 @@ class Service:
             if packet is None:
                 break
             self.event(packet)
-        if self.hangup_deadline and time.monotonic() > self.hangup_deadline:
+        now = time.monotonic()
+        if any(now > self.release_by.get(call['id'], (now,))[0] for call in self.live()):
             self.release_unconfirmed = True
             unconfirmed_release(self.client, 'hangup deadline expired')
 
@@ -976,7 +1037,7 @@ class Service:
                 raise RuntimeError('The carrier rejected the call')
             except (TimeoutError, OSError):
                 # Keep ownership and resolve queued status before any repeat.
-                self.hangup_deadline = time.monotonic() + 12
+                self.expect_release(call, setup=True)
                 raise RuntimeError('Call setup is uncertain; checking the modem')
             self.pump()
             return dict(call=call['id'], number=destination)
@@ -1018,10 +1079,10 @@ class Service:
                     call['answering'] = False
                     raise
                 except BaseException:
-                    self.hangup_deadline = time.monotonic() + 12
+                    self.expect_release(call, setup=True)
                     raise
             else:
-                self.hangup_deadline = time.monotonic() + 12
+                self.expect_release(call)
                 self.client.request(0x0d03, bytes([call['modem_id'], 1, 0]))
             self.pump()
             return {}
@@ -1076,6 +1137,17 @@ def notify(message):
         sock.sendall(message.encode())
 
 
+def requester_gone(connection):
+    """Whether the other end has closed the connection. A client sends one
+    line and keeps its end open for the reply."""
+    if not select.select([connection], [], [], 0)[0]:
+        return False
+    try:
+        return connection.recv(1, socket.MSG_PEEK) == b''
+    except OSError:
+        return True
+
+
 def serve_one(service, connection, clients):
     """One request on one connection. True if the connection became a
     subscriber (the caller then keeps it open)."""
@@ -1099,6 +1171,11 @@ def serve_one(service, connection, clients):
             connection.sendall(json.dumps(dict(ok=True, result=dict(subscribed=True))).encode() + b'\n')
             service.subscribe(connection)
             return True
+        if isinstance(request, dict) and request.get('action') == 'dial' and requester_gone(connection):
+            # It waited behind a slow request (an SMS may take 90 s a part)
+            # until its client gave up and reported the call as failed.
+            print('Dial dropped: the requester has gone', flush=True)
+            return False
         result = service.dispatch(request)
         response = dict(ok=True, result=result)
     except UnconfirmedRelease:

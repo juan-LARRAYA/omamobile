@@ -3,6 +3,79 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-798. A wait removed for one case is checked against the reason the wait
+  was added, in that case.** #837 dropped SleepHold's 10 s grace when Wi-Fi is
+  off; the class's docstring says the grace exists because traffic at a wake
+  brings answers that end the next sleeps early, which is as true with Wi-Fi
+  off. *Check:* read the comment or commit that introduced the delay (`git log
+  -S'<constant>'`), ask whether its reason depends on the condition the PR
+  adds, and ask for the cost measured as the original was (wakes and refused
+  sleeps per idle hour). Extends L-623 and L-235. *From:* #837, round 60,
+  2026-11-17.
+- **L-794. A rule written twice, in shell and in Python, is fed one table and
+  the answers compared.** #850's `modem_slot_suffix` and `slot_suffix()` agree
+  on the PR's cases and differ on a CRLF line, a CR in bootconfig and
+  non-UTF-8 bytes: `Path.read_text()` translates newlines and `splitlines()`
+  splits on more than `\n`, where `grep`, `sed` and `[[ =~ ]]` do not.
+  *Check:* extract both functions, run each over the inputs a hand edit
+  produces (`\r\n`, no final newline, `\xff`, a directory in the file's place)
+  and print the rows that differ; ask for `read_bytes()` and `split('\n')`,
+  and the table in the package's test. Extends L-701 and L-716. *From:* #850,
+  round 60, 2026-11-17.
+- **L-789. A check added in front of a list compare is probed with inputs the
+  author's table lacks, and its file is read on main before the merge.** For
+  #840 a NUL after the last newline, a BOM, a comment line and a FIFO were
+  refused, and main's `omamobile-revoked` (0 bytes) passes, so the nightly
+  publish keeps signing. *Check:* `git cat-file -s origin/main:<the checked
+  file>` and one run of the new check on that exact content, then five inputs
+  outside the PR's own cases. Extends L-454 and L-538. *From:* #840, round 60,
+  2026-11-17.
+- **L-788. When a fix removes the bad input, read the consumer for the same
+  bug with hand-made input.** `build-packages --import` takes two versions of
+  one package in glob order whoever put them there; #824 fixed the one
+  producer. *Check:* find the consumer's loop (`add_to_repo`), feed it the bad
+  input directly, and name the follow-up. Extends L-623. *From:* #824, round
+  60, 2026-11-17.
+- **L-786. A guard added in front of a destructive line is evaluated for each
+  input its description names, with the lines above it read first.** #856's
+  `realpath` check sat after a `mkdir -p` that makes two of its three terms
+  always true and after the checks it claimed to precede; the named case
+  (`/images`) passed it. *Check:* write down each bad input the PR names,
+  trace it from where the variable is set (`grep -n '<VAR>=' <tool>`, a `:-`
+  default included) through every `die` above the guard, and evaluate the
+  guard's condition by hand; for `x=$(cmd)` under `set -e`, check the refusal
+  message can still be reached when `cmd` fails. Extends L-454 and L-664.
+  *From:* #856, round 60, 2026-11-17.
+- **L-784. A host-key policy for the phone is checked against every SSH server
+  that answers its address, and every event that changes a key.**
+  `172.16.42.1` is the initramfs's dropbear (`-R`: a new key per boot, none in
+  release images), the installed system's sshd (a new key per install) and any
+  other phone on the same computer; #855's trust-on-first-use default would
+  have pinned the first and refused the rest, and install-guided's first poll
+  lands in the initramfs. *Check:* `git grep -n 'dropbear\|ssh_host'
+  initramfs/init bin/omamobile rootfs/build-inside`, then walk a first
+  install, a reinstall, an `omamobile.initramfs` boot and a second phone
+  through the policy; count the callers that discard stderr, where a refusal
+  reads as "no SSH". Extends L-764 and L-89. *From:* #855, round 60,
+  2026-11-17.
+- **L-765. `date +%s%3N` is not a millisecond clock everywhere: take milliseconds from `%s%N`.**
+  uutils' `date` (0.10.0, on the build machine) drops the nanoseconds' leading
+  zeros before it takes three digits, so 3 ms into a second reads as 365 and one
+  reading in ten is wrong by up to 900 ms. `omamobile-keys`' one-second wait
+  ended at 605 and 791 ms there and failed `test/keys.sh` about one run in six,
+  which stopped a publish; GNU `date` on the laptop and in CI never showed it.
+  *Check:* `git grep -n '%[0-9]N'`; a timing test that fails on one machine
+  only is run there in a loop with the clock printed, before the code is blamed.
+  See L-710. *From:* #640's test on ms01, round 52, 2026-11-11.
+- **L-764. A new tool that reaches the phone goes through `tools/phone-ssh`
+  and passes on why a transfer failed.** #666's `tools/ncm-transfer` called
+  `ssh` itself in batch mode, so the key, host-key and interface settings
+  from `OMAMOBILE_SSH_*` didn't apply and the contributor's own run needed an
+  uncommitted wrapper; against a fake `ssh` that printed "Host key
+  verification failed." it showed only "FAIL: SSH, size or digest check".
+  *Check:* `grep -n "'ssh'\|\bssh " <new tool>`, read the body for "wrapper"
+  and "locally", and run the tool against a stand-in that fails with a
+  message. Extends L-41, L-89 and L-276. *From:* #666, round 52, 2026-11-11.
 - **L-763. When we ask for "refuse first", every line above the first refusal
   is read for a write, the log's truncation included.** #659 put its refusals
   before the trap as asked, but below `: > $L`, and the log is one fixed file,
@@ -273,84 +346,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   so the run passed. *Check:* results are written temp-then-rename, and the
   final tally compares the results with the list of jobs started. *From:*
   #410, round 39, 2026-11-03.
-- **L-454. A test that can't fail, or that reads the host, is not a test.**
-  Three in one round: device-raven's new line grepped a variable that
-  doesn't exist in a file that doesn't exist, behind `2>/dev/null` (#401); a
-  "not installed" case put `/usr/bin` after its fakes, so `shutil.which`
-  found the phone's real binary (#408); and a proposed layout check would
-  have read `/usr/share/X11/xkb` on the build machine (#413). *Check:* the
-  path and the pattern exist at the head (mutate once); a probe's `PATH`
-  holds only fakes; a generated-file check reads an input pinned in the
-  repository with its version. Extends L-234 and L-410. *From:* #401, #408,
-  issue #413, round 39, 2026-11-03.
-  Again in round 44: a "some `c N:*` line exists" pattern on #493 matched
-  unrelated wildcard lines (`c 5:*`, `c 136:*`); found by deleting the line
-  under test.
-  Again in round 45: #501's "reaches the MANIFEST" case read what its stub
-  `docker` printed, so it proved the plumbing and not the producer, and #505's
-  `tests/dipper-probe` checked that its needles are in `initramfs-inside.sh`,
-  always true, instead of feeding the real `initramfs/init` through the patch
-  step.
-- **L-467. `RestartPreventExitStatus=` covers the main process only; a
-  pre-start refusal that must not be retried uses `ExecCondition=`.** #371's
-  `ExecStartPre=` check exited 3 with `RestartPreventExitStatus=3`; on
-  systemd 262 that pair restarted five times, as without the line, while
-  `ExecCondition=` with exit 3 skipped the start with no restart. *Check:*
-  for any "a refusal isn't retried" claim, find which process exits, and
-  reproduce it with `systemd-run --user -p Restart=on-failure …` in a
-  minute. Extends L-174 and L-454. *From:* #371, round 40, 2026-11-04.
-- **L-468. A cleanup added to one exit function covers only the exits that
-  call it.** #424 released the modem's sleep block in `refuse()`, but a
-  failing first `modprobe` exits through `set -e` before any driver loads
-  and keeps the block, the #390 symptom. *Check:* list every exit of the
-  script before the guarded step (refusals, `set -e` failures, `exit`) and
-  ask which ones the cleanup misses. Extends L-14. *From:* #424, round 40,
-  2026-11-04.
-- **L-469. A udev rule keyed on a kernel name pattern is checked against
-  every device the subsystem creates under that name.**
-  `KERNEL=="hci[0-9]*"` also matched the per-connection `hci0:N` devices, so
-  each Bluetooth connection started the address unit and left a failed one;
-  `DRIVERS==` didn't help. *Check:* read the subsystem's `struct
-  device_type` names and require `ENV{DEVTYPE}==` where there is more than
-  one. *From:* #423, round 40, 2026-11-04.
-- **L-470. A Quickshell `FileView` fix for a file that doesn't exist yet
-  re-arms the watch, not just the first read; and a poll "until the file
-  appears" is checked on phones where it never does.**
-  `updateWatchedFiles()` runs only when `path` or `watchChanges` changes and
-  a failed `addPath()` isn't retried, so #425's timer would load the state
-  once and then follow nothing, while polling forever on phones without the
-  fingerprint stack. *Check:* read `src/io/fileview.cpp` at the phone's
-  Quickshell version and walk the scenario (no directory, file created, then
-  a change), and list the devices where the awaited file is never created.
-  Extends L-289 and L-302. *From:* #425, round 41, 2026-11-05.
-- **L-495. A port of a hang-safe start script carries every guard of the
-  original, not only the marker.** #453 kept cheetah's hang marker but dropped
-  the "AoC already online" exit and the `/run` firmware marker, so a retry
-  could load firmware into a running AoC. *Check:* list every early `exit` in
-  the script the port follows and confirm each exists or is answered. Extends
-  L-170 and L-232. *From:* #453, round 42, 2026-11-07.
-- **L-496. A script that writes a module parameter at boot loads the module
-  first or orders itself after it.** #438's unit wrote
-  `/sys/module/gs_dsim_cmd/parameters/allow_tx` with nothing ordering it after
-  udev's autoload. *Check:* for each `/sys/module/<m>/parameters/` write, find
-  the `modprobe <m>` or `After=` before it, and what the failure path leaves.
-  *From:* #438, round 42, 2026-11-07.
-- **L-497. A helper added beside a bundled tool goes into the bundle with
-  it.** #467 added `tools/phone-ssh-proxy` next to `phone-ssh`, which
-  `tools/make-bundle` ships; the bundle's copy would lose the feature or fail.
-  *Check:* for each new file a bundled tool calls, `grep -n provision_tools
-  tools/make-bundle` and `tests/make-bundle-keys`. Extends L-421. *From:*
-  #467, round 42, 2026-11-07.
-- **L-498. An extracted Omarchy package is read through its own `usr/bin`.**
-  `usr/share/omarchy/bin/*` are absolute links to `/usr/bin`, and the review
-  laptop runs Omarchy, so a grep or patch on the extracted `bin/` reads, or
-  writes, the host's files; one grep this round answered from the laptop.
-  *Check:* replace each absolute link with the package's copy first (`find
-  -type l -lname '/*'` empty). Extends L-454. *From:* #471, round 42,
-  2026-11-07.
-- **L-499. A stand-in named after an upstream stage replaces it in every
-  release that calls that name, the pinned one included.** #471's
-  `omarchy-update-system-pkgs` looked 4.5-only, but 4.0.6's `omarchy-update`
-  calls it too. *Check:* grep each Omarchy version's `usr/bin` for callers,
-  and compare the stand-in's environment with the original's (`LC_ALL=C`).
-  Extends L-233. *From:* #471, round 42, 2026-11-07.

@@ -6,7 +6,7 @@
 # The daemon talks only to the account first boot made.
 [Unit]
 Description=Omamobile install link: the setup notice
-Documentation=https://github.com/derekross/omamobile/blob/main/docs/INSTALL-LINK-PLAN.md
+Documentation=https://github.com/omamobile/omamobile/blob/main/docs/INSTALL-LINK-PLAN.md
 PartOf=graphical-session.target
 After=graphical-session.target
 ConditionPathExists=|/etc/omamobile/install-link

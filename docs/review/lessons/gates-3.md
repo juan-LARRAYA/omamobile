@@ -3,6 +3,97 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-684. "Each assertion fails when its code is broken" is extended to the
+  lines no assertion names.** Round 48 told #503 that all three NFS assertions
+  bite, which was true, but two new NFS-only lines (`ufs_unguarded`'s `sda`
+  exemption, `boot_nfs`'s check before `kill -9 -1`) had no assertion at all.
+  *Check:* list every line a mode adds inside the guard and hand-over
+  functions (`git diff | grep '^+'`) and mutate each once. Extends L-587.
+  *From:* #503, round 49, 2026-11-10.
+- **L-683. A lint that collects its inputs by pathspec checks each pathspec
+  separately, with its exclusions applied.** `tests/grep-q-pipes`' single
+  "found some files" test passed while `'packages/*/test'` matched nothing,
+  because the other pathspecs filled the list. *Check:* misspell each pathspec
+  in turn and run the lint; each must fail with its name. Extends L-635 and
+  L-419. *From:* #597 with #587, round 49, 2026-11-10.
+- **L-682. Review media committed under `docs/` is asked out of the commit;
+  `tools/pr-check`'s blob check passes images.** #612 and #614 added
+  `docs/review-evidence/` (PNG and WebP captures) so the PR body could link
+  them, and a squash keeps the blobs for good. *Check:* `git diff --stat
+  base...head | grep -E '\.(png|webp|jpg|gif|mp4)'`; evidence for the review
+  goes into the PR as an attachment. *From:* #612 and #614, round 49,
+  2026-11-10.
+- **L-681. A package test is run on the review laptop only after every command
+  and sysfs path it reaches is faked.** `test/keys.sh` puts its fakes before
+  the host's `PATH`, and `omamobile-keys` calls `omarchy-menu` and
+  `omarchy-capture-screenshot`, real on an Omarchy laptop; #577's `panel_dark`
+  also reads `/sys/class/backlight/*/bl_power`. *Check:* list the script's
+  external commands and `/sys` reads against the test's fakes and `command -v`
+  the rest; if any is real, leave the test to CI or run it under `env -i` with
+  a scratch `HOME` and a `PATH` of fakes, and say which tests didn't run.
+  Extends L-454, L-410 and L-498. *From:* #577, #539 and #553, round 49,
+  2026-11-10.
+- **L-680. A PR whose test files predate a new lint is linted on a scratch
+  merge, and a conflicting PR never gets the CI that would say so.** #539's
+  `test/hotspot-panel.sh` passed CI on 11-08; #587 added `tests/grep-q-pipes`
+  on 11-10, and the PR's `version` conflict meant no run showed its eleven new
+  failures. *Check:* each round, for every PR that adds a script under
+  `tests/` or `packages/*/test/`, run the lints main gained since its last
+  green CI on a scratch merge (`tests/grep-q-pipes` only reads `git grep`).
+  Extends L-73, L-165 and L-511. *From:* #539, round 49, 2026-11-10.
+- **L-679. An overlay added to a descriptor's `DTB_OVERLAYS` is applied to the
+  last tagged kernel's DTB as well as the tip's; `tests/device-overlays` only
+  compiles it.** #594's overlay disables a node kernel #187 added a day after
+  `kernel-2026.11.08`, so on the tag's DTB `fdtoverlay` returns
+  `FDT_ERR_NOTFOUND` and `bin/omamobile images` dies without a cause.
+  *Check:* `scripts/dtc/dtc -@` then `fdtoverlay -i <dtb>` against
+  `out-kernel-release` and a tip build; if they differ, the descriptor names
+  the minimum kernel. Extends L-8 and L-70. *From:* #594, round 49,
+  2026-11-10.
+- **L-336. A binding commit that follows its first DTS user shows up as
+  checkpatch `UNDOCUMENTED_DT_STRING` on a compatible the head documents.**
+  Since L-80's fix, each commit is checked against its own bindings, and
+  #115's `oneplus,dodge` binding is commit 44 while the DTS is commit 10.
+  *Check:* when the gate names a compatible as undocumented, `git grep` the
+  head's bindings first: if it's there, the fix is commit order; if it's
+  absent (here `oneplus,dodge-panel`, `synaptics,tcm-spi-hbp`,
+  `oplus,dhall-ak09970`), it's a real gap that `dtbs_check` will repeat.
+  Extends L-80. *From:* kernel #115, round 29.
+- **L-335. Per-commit device-tree builds of a board-only stack need no
+  worktree.** When only the board file changes between commits, take `git show
+  <c>:<board>.dts` for each commit, run `cpp` with the gate's include paths
+  (`include`, `arch/arm64/boot/dts`) and the build's own `scripts/dtc/dtc -@`
+  in the project container (a minute for five commits), and compare the
+  warnings with the base's. Extends L-179. *From:* kernel #134, round 29.
+- **L-334. A package test that compares with a sibling package keeps every
+  such comparison inside the sibling guard.** `phone-install-package` and
+  `build-packages --container-check` hand makepkg the package directory alone,
+  and `check()` runs `test/all` there. #145's new `cmp` against cheetah's udev
+  rules sat after the `if [[ -f ../omamobile-device-cheetah/… ]]` block, so
+  the package couldn't be built on a phone while CI, in the tree, stayed
+  green. *Check:* copy the package directory alone to a temp dir and run its
+  `test/all`; every `../omamobile-device-` line in `test/all` falls inside the
+  guard. Extends L-64 and L-234. *From:* #145, round 29.
+- **L-333. A package PR that edits a local `source=` file updates its
+  `sha256sums`, and CI can't tell.** #142 changed libfprint's patch and
+  `omamobile-udfps.c` but kept 1.6's sums, so makepkg would refuse the first
+  build; libfprint has no `test/all`, so `tests/packages` never builds it and
+  CI stayed green. *Check:* for every changed file in `source=`, `git show
+  <head>:packages/<p>/<file> | sha256sum` against the PKGBUILD's entry (check
+  the method on main's files first). `tools/pr-check` could do this for every
+  touched PKGBUILD. Extends L-103 and L-268. *From:* #142, round 29.
+  Again in round 45: #502's SPDX line on `udev.rules`, added to answer a
+  licensing request, changed its sha256; after any round that asks for headers
+  on package files, recompute every local `source=` sum.
+- **L-311. The same test failing across unrelated PRs within minutes points at
+  the CI runner's packages, not the diffs.** On 2026-10-29 Arch moved
+  `simdjson` to 5.0.8 before `nodejs` was rebuilt, so from about 01:55Z node
+  couldn't load `libsimdjson.so.34` and four docs-only PRs failed the Node
+  package tests (fixed by #139). *Check:* `gh run list --workflow checks.yml`
+  across branches for a shared start time, `gh run view --log-failed | grep
+  'error while loading shared libraries'`, and compare the install step's
+  package versions in a passing and a failing run. Extends L-42. *From:* #131,
+  #136, #137, #138, round 28.
 - **L-310. #129's prebuilt option check can't see a behaviour-only change.**
   #135 changed the fingerprint bridge's scaling and call order with no new
   option, so its test passed with main's stale prebuilt. *Check:* rebuild the
@@ -318,95 +409,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   pacman cache (the shell's files are arch-independent), and `diff -r` the
   trees with and without the new patch. Extends L-103. *From:* #420, round 44,
   2026-11-08.
-- **L-549. Every PR that adds a suite to `tests/all`'s one-line loop conflicts
-  with every other such PR.** #491 and #492 each appended to the same line and
-  comment, and both were green alone. *Check:* `git merge-tree` each open pair
-  that touches `tests/all`, and give the resolved line in both reviews.
-  Extends L-104 and L-375. *From:* #491 and #492, round 44, 2026-11-08.
-- **L-585. `kernel-pr-check`'s sign-off check accepts a `Signed-off-by:`
-  anywhere in the message.** Kernel #218, and kernel #220's imported commits,
-  had the sign-off outside the trailer block, and the gate said "signed off".
-  *Check:* `git interpret-trailers --parse` per commit; the tool could take
-  sign-offs from `--parse` output only. Extends L-119. *From:* kernel #218 and
-  #220, round 45, 2026-11-08.
-- **L-586. A package test file that nothing calls is not a test, and a new
-  test file is checked by name against its runner.** #471 added
-  `test/mobile-pam-preserve.py`, and neither `test/all`, `test/patches.py` nor
-  `test/port45.py` calls it, so CI and every local run were green without it
-  ever running. *Check:* for every new file under `packages/<p>/test/`, `git
-  grep -n '<basename>' <head> -- packages/<p>` finds a caller other than the
-  file itself; then run it once by hand against the input it was written for.
-  Extends L-454. *From:* #471, round 45, 2026-11-08.
-- **L-587. A fail-closed test of a new "lock everything" mode starts from a
-  state where the lock matters.** #503's NFS case packed no allowlist, so the
-  guard was read-only with or without the new code. *Check:* for every new
-  mode that overrides an allowlist, have the test start with the allowlist
-  present, mutate the mode to log and fall through, and the test must fail.
-  Extends L-419. *From:* #503, round 45, 2026-11-08.
-- **L-588. A new package dependency brings its upstream example config into
-  the root image, and the release identifier scan reads it.** dnsmasq, added
-  for the Hotspot tile (#525), installs an `/etc/dnsmasq.conf` whose examples
-  tripped the scan (#550). *Check:* when a PR adds a dependency to a package
-  the image installs, list the dependency's `/etc` files (`bsdtar -tf` on its
-  package) and run `tools/release scan` on them before the next release.
-  *From:* #525, #550, 2026-11-08.
-- **L-589. A PKGBUILD test that runs a tool needs that tool in
-  `checkdepends`.** CI's runner and the build image had node and a phone
-  didn't, so `check()` failed only in `tools/phone-install-package` (#545).
-  *Check:* for every interpreter or command a `check()` or `test/all` runs,
-  find it in `depends`, `makedepends` or `checkdepends`, not on the CI host.
-  *From:* #545, 2026-11-08.
-- **L-631. A detached-signature tamper test changes a byte inside the signed
-  data or the signature packet.** gpg ignores bytes appended after a
-  signature, so an "append junk, expect BAD" case passes a check that verifies
-  nothing new (#547). *Check:* for each negative signature test, flip a byte
-  in the middle of the signed file (`printf '\xff' | dd conv=notrunc bs=1
-  seek=<n>`) and, separately, one inside the `.sig`, and see both refused.
-  Extends L-454. *From:* #547, round 46, 2026-11-09.
-- **L-632. A signature check behind an unsigned index proves who signed the
-  file, not that it is current.** #547's keyring fetch verifies the package
-  against a pinned key, but takes the version from the unsigned `omarchy.db`
-  and refetches on any difference, so an older signed keyring would pass, and
-  a cache hit uses the extracted files without a re-check (unlike
-  `alarm_fetch`, which re-verifies the tarball every run). *Check:* for every
-  signed download, name where the version comes from (index or verified
-  metadata), whether an older version is refused, and whether the cached copy
-  is verified again on use; `curl -I <db>.sig` tells whether the index is
-  signed at all. Extends L-371 and L-422. *From:* #547, round 46, 2026-11-09.
-- **L-633. An identifier-scan exemption justified by IEEE address bits is
-  checked against Bluetooth addressing, and scoped to the file that needed
-  it.** #550 skipped group-bit MACs image-wide because "no network card has
-  one", but a Bluetooth LE static random address has its two top bits set and
-  arbitrary low bits, so the group and locally administered exemptions
-  together skip three quarters of them, and a byte-reversed BD_ADDR dump
-  likewise. *Check:* for each exemption, feed one of each identifier kind
-  AGENTS §1 names (Wi-Fi, Bluetooth public and random, gadget pairs) through
-  the rule; prefer a path-scoped or literal exemption to a bit rule, and use
-  RFC 7042's `00:00:5e:00:53:xx` for test values. Extends L-145 and L-563.
-  *From:* #550, round 46, 2026-11-09.
-- **L-634. The release scan's MAC pattern has blind spots a reviewer of an
-  exemption should know:** an address after a colon (`tag:`, `id:`, `mac:`)
-  never matches the lookbehind, and hyphenated or bare 12-hex forms aren't
-  matched at all. *Check:* feed the scan `tag:<mac>`, a hyphenated MAC and 12
-  bare hex digits before calling a MAC gate complete. *From:* #550, round 46,
-  2026-11-09.
-- **L-635. A gate's input collection is checked to land, not only its
-  matcher.** The identifiers stage's two `rdump`s into one folder collide on
-  the name `omamobile`, debugfs refuses the second, and `>/dev/null 2>&1 ||
-  true` hides it, so `/var/lib/omamobile` had never been scanned; two rounds
-  of review read the exemptions and took the dump on trust. *Check:* for a gate
-  that gathers files (rdump, cpio, tar, find), run the gathering on a fixture
-  with one marker file per source and list what arrived, and grep for `2>&1 ||
-  true` around it. Extends L-145 and L-421. *From:* #550, round 46 (second
-  look, correcting the first-round review), 2026-11-09.
-- **L-636. A path-scoped exemption is mutation-tested for its scope, not only
-  its content.** #550's tests caught a widened group bit, but not the option
-  rule applied in any file, or the path without its leading slash. *Check:* for
-  each exemption with a path condition, delete the condition and re-run the
-  tests; if nothing fails, ask for an "elsewhere it is found" case. Extends
-  L-145 and L-466. *From:* #550, round 46, 2026-11-09.
-- **L-637. A count assertion over a series directory is a merge hazard.**
-  #471's `test/source-family.py` asserts `== 28`, which fails on the first
-  legacy fix, whichever PR brings it. *Check:* grep a PR's new tests for
-  literal counts of files that other PRs add to, and ask for a count derived
-  from a pinned list. Extends L-454. *From:* #471, round 46, 2026-11-09.

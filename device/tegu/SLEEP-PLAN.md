@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Pixel 9a sleep: why s2idle drains so much
 
-Status (2026-11-18): Three causes are known and all three are fixed on the published branch: two in the kernel and one by a sleep hook. The second kernel fix, [linux-omamobile#247](https://github.com/derekross/linux-omamobile/pull/247), merged on 2026-11-15, is in kernel-2026.11.24 (kernel-2026.11.15 has only #224). On the published branch as it is (`omamobile` at `26867fc4e`) 300 of 300 sleeps with a 60 s alarm woke with the modem off (the night of 2026-11-17; 296 on the alarm, 4 within seconds on the touchscreen's interrupt with nobody at the palmtop), then 170 of 170 on 2026-11-18 with the touchscreen's input events logged (2 ended early by its interrupt, 0.16 and 3.09 s into the freeze, with no touch reported and no line from its driver), and 86 of 86 sleeps entered with the modem up woke, each ended by the modem within 29 s (2026-11-16, [MODEM-PLAN](MODEM-PLAN.md#suspend-with-the-modem-on-on-the-published-branch-every-sleep-woke-with-data-back-and-the-palmtop-hangs-awake-at-a-link-power-up-2026-11-16)); that day the palmtop also hung twice awake at a power-up of the modem's link, which is the modem's and open. Dead storage after a wake: the UFS pads came back as plain inputs; [linux-omamobile#224](https://github.com/derekross/linux-omamobile/pull/224), merged on 2026-11-12 (00:41Z), re-applies the pin state at resume. A silent no-wake with C2 entered through s2idle's own path: with C2 disabled for the sleep (#96) or left to the ordinary idle path (#98) the RTC alarm woke the palmtop 300 of 300 times each; [omamobile#591](https://github.com/derekross/omamobile/pull/591) is the sleep hook for it. The third, on the published kernel, which has no idle states: a sleep failed to wake four times in 1,213 (the 22nd of a run on 2026-11-09, with no console; the 213th of a night on 11-10; the 70th and the 41st of two boots on 11-12). The three consoles agree: CPU 7, which runs the suspend, takes no tick and answers no IPI from the noirq resume of devices on, and the console with the device callback events on stops at the start of the resume of an HSI0 USI (the touchscreen's, 111d00c0). The cause was shown awake on 11-13: a register access to one of those USIs in the first microseconds after its clock gates are opened never returns, and a test module that does it hangs the SoC within 1,000 rounds. [linux-omamobile#247](https://github.com/derekross/linux-omamobile/pull/247) keeps the six gates on; on the published tip with only that change, 300 of 300 sleeps woke (11-13), and touch and GNSS work. The PM debug switches hid it: 701 sleeps with them on and none hung (11-10 to 11-12), most likely through the microseconds the function tracer puts between the gate's write and the register read. The record is in "What is left" item 1 and the notes of 11-12 and 11-13. The main PMIC's interrupt, and with it the RTC alarm, came to the published `zumapro-tegu.dts` with [linux-omamobile#236](https://github.com/derekross/linux-omamobile/pull/236), merged 2026-11-10; a kernel from before it has no alarm (`rtcwake` fails and a sleep ends only on a key), so check that `/sys/class/rtc/rtc0/wakealarm` exists before any RTC-woken sleep. Evidence: 300 of 300 RTC-woken 60 s sleeps twice (#96 WFI-only, #98 C2 at runtime, 2026-11-07/08), 15 of 15 wakes on the everyday path, the shell's auto-sleep behind the lock, twelve of them half-hour sleeps (#99, 2026-11-08), 12 of 12 half-hour auto-sleeps on #100 (11-09), on the published tree with #224 and the PMIC interrupt 1,209 wakes and four no-wakes (11-09 to 11-12), and with #247 added 310 of 310 (11-13). The attended-first rule (S1, AGENTS.md) stands; the overnight run of 11-10, the runs of 11-11 and two runs of 11-12 did not keep it (the run table and its header say how each ran).
+Status (2026-11-18): Three causes are known and all three are fixed on the published branch: two in the kernel and one by a sleep hook. The second kernel fix, [linux-omamobile#247](https://github.com/omamobile/linux-omamobile/pull/247), merged on 2026-11-15, is in kernel-2026.11.24 (kernel-2026.11.15 has only #224). On the published branch as it is (`omamobile` at `26867fc4e`) 300 of 300 sleeps with a 60 s alarm woke with the modem off (the night of 2026-11-17; 296 on the alarm, 4 within seconds on the touchscreen's interrupt with nobody at the palmtop), then 170 of 170 on 2026-11-18 with the touchscreen's input events logged (2 ended early by its interrupt, 0.16 and 3.09 s into the freeze, with no touch reported and no line from its driver), and 86 of 86 sleeps entered with the modem up woke, each ended by the modem within 29 s (2026-11-16, [MODEM-PLAN](MODEM-PLAN.md#suspend-with-the-modem-on-on-the-published-branch-every-sleep-woke-with-data-back-and-the-palmtop-hangs-awake-at-a-link-power-up-2026-11-16)); that day the palmtop also hung twice awake at a power-up of the modem's link, which is the modem's and open. Dead storage after a wake: the UFS pads came back as plain inputs; [linux-omamobile#224](https://github.com/omamobile/linux-omamobile/pull/224), merged on 2026-11-12 (00:41Z), re-applies the pin state at resume. A silent no-wake with C2 entered through s2idle's own path: with C2 disabled for the sleep (#96) or left to the ordinary idle path (#98) the RTC alarm woke the palmtop 300 of 300 times each; [omamobile#591](https://github.com/omamobile/omamobile/pull/591) is the sleep hook for it. The third, on the published kernel, which has no idle states: a sleep failed to wake four times in 1,213 (the 22nd of a run on 2026-11-09, with no console; the 213th of a night on 11-10; the 70th and the 41st of two boots on 11-12). The three consoles agree: CPU 7, which runs the suspend, takes no tick and answers no IPI from the noirq resume of devices on, and the console with the device callback events on stops at the start of the resume of an HSI0 USI (the touchscreen's, 111d00c0). The cause was shown awake on 11-13: a register access to one of those USIs in the first microseconds after its clock gates are opened never returns, and a test module that does it hangs the SoC within 1,000 rounds. [linux-omamobile#247](https://github.com/omamobile/linux-omamobile/pull/247) keeps the six gates on; on the published tip with only that change, 300 of 300 sleeps woke (11-13), and touch and GNSS work. The PM debug switches hid it: 701 sleeps with them on and none hung (11-10 to 11-12), most likely through the microseconds the function tracer puts between the gate's write and the register read. The record is in "What is left" item 1 and the notes of 11-12 and 11-13. The main PMIC's interrupt, and with it the RTC alarm, came to the published `zumapro-tegu.dts` with [linux-omamobile#236](https://github.com/omamobile/linux-omamobile/pull/236), merged 2026-11-10; a kernel from before it has no alarm (`rtcwake` fails and a sleep ends only on a key), so check that `/sys/class/rtc/rtc0/wakealarm` exists before any RTC-woken sleep. Evidence: 300 of 300 RTC-woken 60 s sleeps twice (#96 WFI-only, #98 C2 at runtime, 2026-11-07/08), 15 of 15 wakes on the everyday path, the shell's auto-sleep behind the lock, twelve of them half-hour sleeps (#99, 2026-11-08), 12 of 12 half-hour auto-sleeps on #100 (11-09), on the published tree with #224 and the PMIC interrupt 1,209 wakes and four no-wakes (11-09 to 11-12), and with #247 added 310 of 310 (11-13). The attended-first rule (S1, AGENTS.md) stands; the overnight run of 11-10, the runs of 11-11 and two runs of 11-12 did not keep it (the run table and its header say how each ran).
 S1 is the condensed account: the two causes, the fix, a run table, what is
 left and what was ruled out. The dated working notes that led there follow
 it, oldest first.
@@ -51,7 +51,7 @@ console once on the published kernel on 11-10, follows them):
 
 **The fixes.**
 
-- [kernel #224](https://github.com/derekross/linux-omamobile/pull/224): `exynos_ufs_resume()` selects the UFS node's pin
+- [kernel #224](https://github.com/omamobile/linux-omamobile/pull/224): `exynos_ufs_resume()` selects the UFS node's pin
   state again whenever it resumes with the link down (hibern8 included), and
   `exynos_ufs_suspend()` selects a new "sleep" state, which the zumapro
   device tree gives the UFS node (the same pin groups as the default, so
@@ -111,7 +111,7 @@ the 310 sleeps that followed):
 | the published tip `2db2bc35b` plus only the six USI2 and USI3 gates critical (kernel #247; `push1-gd74c5bd9dd0e`, build #11), 11-13, no debug switches | the fix on the tree as published | WFI | **10 of 10** attended (06:54 to 07:07; 59.3 to 60.3 s, `pm_wakeup_irq` 53 each, no UFS line), then **300 of 300** with his yes (07:08 to 14:27; 59.2 to 60.3 s, `pm_wakeup_irq` 53 each, no UFS line, no oops, `suspend_stats` 310 and 0) | the ten yes, the owner watching the screen; the 300 with his yes |
 | the published branch as it is (`omamobile` at `26867fc4e`: #224, #232, #247, #258 and #234; `push1-g26867fc4e826`, build #15), 11-16, the modem up, `modem-sleep-series.sh` with Wi-Fi off and 120 s alarms | sleep with the modem up on the published code ([MODEM-PLAN](MODEM-PLAN.md#suspend-with-the-modem-on-on-the-published-branch-every-sleep-woke-with-data-back-and-the-palmtop-hangs-awake-at-a-link-power-up-2026-11-16)) | WFI | **86 of 86** sleeps that were entered woke (9 in a run of 10 requests, 77 in a run of 79; three requests were refused before the freeze), each ended by the modem (`cp2ap_wakeup`) after 3 to 29 s, so none reached its alarm. After each the CP was ONLINE with no UFS line and no oops, and data over `rmnet0` was back 5 s after the wake. About 30 s after the 79th wake the palmtop hung awake at a power-up of the modem's link and the watchdog reset it: the modem's hang, not a sleep's | no: under #809's terms for the owner's palmtop (unattended, on the charger, the kernel's first run ten requests, each boot ended in `systemctl reboot`) |
 | the same build (`push1-g26867fc4e826`, build #15), the night of 11-17 to 11-18, the modem off for the boot, `sleep-series.sh` with the stall panic on (`PMDEBUG=1 PMPRINT=0`; `TRACE=2` was asked for, and this build has no tracer), 60 s alarm | the published branch as it is, timer-woken | WFI | **300 of 300** (20:59 to 04:14; no UFS line, no stall, `suspend_stats` 300 and 0). 296 were ended by the alarm after 59.2 to 60.3 s (`pm_wakeup_irq` 53). Four, the 29th, 199th, 247th and 298th, were ended after 2.9 to 5.2 s by the touchscreen's interrupt (`pm_wakeup_irq` 58, `spi0.0`, a wake source for the double tap) with nobody at the palmtop; what the touchscreen saw isn't known | the first two cycles followed from the laptop, then nobody at the palmtop: the owner's yes for the night, given before he went to sleep. The build's own first sleeps were the 11-16 runs in the row above |
-| the same build, 11-18, the modem off for the boot, `sleep-series.sh` as the night before (`PMDEBUG=1 PMPRINT=0`), 60 s alarm, with the touchscreen's input events logged beside it ([`bringup/touch-log.py`](bringup/touch-log.py): each burst of frames the touchscreen reports, with its time, the most contacts at once and any keys; no positions; no grab) | whether the touchscreen reports a touch when it ends a sleep early ([#846](https://github.com/derekross/omamobile/pull/846)) | WFI | **170 of 170** (09:49 to 14:02; no UFS line, no stall, `suspend_stats` 170 and 0). 168 were ended by the alarm (`pm_wakeup_irq` 53). Two, the 4th and the 132nd, were ended early by the touchscreen's interrupt (`pm_wakeup_irq` 55 this boot, `spi0.0`): by the kernel's own timestamps the freeze lasted 0.16 s and 3.09 s (from the touchscreen's wake being armed to its release). The input log has no frame at all for the day, and the touchscreen's driver (`synaptics-tcm`) logged nothing at either wake (no unexpected status, no resync, no bad header): the controller raised its interrupt with nothing a touch would make, one of the messages the driver drops silently (an idle status, an identify, a heat-map frame or a report with no contact). The night before's four lasted 2.7, 3.3, 1.6 and 3.8 s the same way, so all six early wakes so far came within 4 s of the freeze's start, none later in the minute | no: nobody at the palmtop; on the owner's standing instruction for his own palmtop, not a yes for this run, which the conditions for unattended series ask for (the build's attended sleeps: 11-16). `touch-log.py` was new that day and had not run attended first; it only reads input events |
+| the same build, 11-18, the modem off for the boot, `sleep-series.sh` as the night before (`PMDEBUG=1 PMPRINT=0`), 60 s alarm, with the touchscreen's input events logged beside it ([`bringup/touch-log.py`](bringup/touch-log.py): each burst of frames the touchscreen reports, with its time, the most contacts at once and any keys; no positions; no grab) | whether the touchscreen reports a touch when it ends a sleep early ([#846](https://github.com/omamobile/omamobile/pull/846)) | WFI | **170 of 170** (09:49 to 14:02; no UFS line, no stall, `suspend_stats` 170 and 0). 168 were ended by the alarm (`pm_wakeup_irq` 53). Two, the 4th and the 132nd, were ended early by the touchscreen's interrupt (`pm_wakeup_irq` 55 this boot, `spi0.0`): by the kernel's own timestamps the freeze lasted 0.16 s and 3.09 s (from the touchscreen's wake being armed to its release). The input log has no frame at all for the day, and the touchscreen's driver (`synaptics-tcm`) logged nothing at either wake (no unexpected status, no resync, no bad header): the controller raised its interrupt with nothing a touch would make, one of the messages the driver drops silently (an idle status, an identify, a heat-map frame or a report with no contact). The night before's four lasted 2.7, 3.3, 1.6 and 3.8 s the same way, so all six early wakes so far came within 4 s of the freeze's start, none later in the minute | no: nobody at the palmtop; on the owner's standing instruction for his own palmtop, not a yes for this run, which the conditions for unattended series ask for (the build's attended sleeps: 11-16). `touch-log.py` was new that day and had not run attended first; it only reads input events |
 
 Before #96, one wake in 15 to 215 lost the storage; before #98, C2 in the
 sleep lost the palmtop after 6 to 135 cycles.
@@ -191,7 +191,7 @@ missing pull, NFC polling (stopped by the hook throughout), the modem
    the same gates and writes its registers right after, so the same
    thing could happen awake.
 
-   The fix is [linux-omamobile#247](https://github.com/derekross/linux-omamobile/pull/247): the six gates (PCLK, IP and
+   The fix is [linux-omamobile#247](https://github.com/omamobile/linux-omamobile/pull/247): the six gates (PCLK, IP and
    SOURCE of USI2 and USI3) critical, so nothing closes them. On the
    published tip with only that change the module ran 2,000,000 rounds
    on each USI with the gates never closed, and 300 of 300 sleeps of 60 s
@@ -223,16 +223,16 @@ missing pull, NFC polling (stopped by the hook throughout), the modem
 
    Next: the same count on a release kernel that carries #247 (its checks
    on the test build are done: the 300 below, touch and GNSS).
-2. The sleep hook ([omamobile#591](https://github.com/derekross/omamobile/pull/591)): merged on 2026-11-10 as
+2. The sleep hook ([omamobile#591](https://github.com/omamobile/omamobile/pull/591)): merged on 2026-11-10 as
    `omamobile-device-tegu` 0.2.11; its series is the 40 of 40 in the notes
    below.
 3. Sleep with the modem up (M6): run with the fixes on 2026-11-09, five
    boots, and it neither hung nor reset, but one attempt costs the phone
    service until a reboot. The record is [MODEM-PLAN](MODEM-PLAN.md), "Suspend
    with the modem on, with the sleep fixes"; what is open is in
-   [#618](https://github.com/derekross/omamobile/issues/618),
-   [#619](https://github.com/derekross/omamobile/issues/619) and
-   [#620](https://github.com/derekross/omamobile/issues/620).
+   [#618](https://github.com/omamobile/omamobile/issues/618),
+   [#619](https://github.com/omamobile/omamobile/issues/619) and
+   [#620](https://github.com/omamobile/omamobile/issues/620).
 4. The root cause under the masks: zuma's PMU data without `pmu_cpuhp`,
    compared with gs101/gs201 before idle states come to a PR.
 5. The DEVICES cell to "works" once item 1's no-wake is found and fixed.
@@ -241,7 +241,7 @@ missing pull, NFC polling (stopped by the hook throughout), the modem
    #224's commits on top, and a run on the tree as published, with them
    in it, is still to do.
 6. The RTC around a sleep. The odd readings are explained, and the fix
-   is [linux-omamobile#245](https://github.com/derekross/linux-omamobile/pull/245). In the 310 sleeps of 11-11, five
+   is [linux-omamobile#245](https://github.com/omamobile/linux-omamobile/pull/245). In the 310 sleeps of 11-11, five
    cycles read an RTC difference that doesn't fit the 60 s the kernel's
    clock has for them (three 20 or 21 s short, one 7 s and one 39 s
    long), and in the 295 of the night after, four (one 21 s short, one
@@ -337,7 +337,7 @@ merge):
 ## What's measured
 
 The figures are from the 2026-10-27 and 10-28 NOTES entries
-(<https://github.com/derekross/omamobile/pull/100>).
+(<https://github.com/omamobile/omamobile/pull/100>).
 
 - **s2idle with the cable out: about 300 mA** (302 mA over two 30-minute
   sleeps on 2026-10-29, S1 below; the 140 mA read on 2026-10-27 didn't
@@ -446,7 +446,7 @@ Preconditions for the whole runbook:
 
 - **Slot B.** Stop if slot B isn't marked successful; this runbook doesn't
   mark it (on the 9a marking is a `devinfo` write, under the rules being
-  settled on <https://github.com/derekross/omamobile/pull/125>). An unmarked
+  settled on <https://github.com/omamobile/omamobile/pull/125>). An unmarked
   B burns an ABL retry on every boot, and a cycle that resets the palmtop
   counts as one.
 - **NFC.** S1 and S2 run `systemctl suspend` cycles, and on the 9a a
@@ -463,12 +463,12 @@ Preconditions for the whole runbook:
 
   It must read `b false`. The
   palmtop's current kernel carries the nxp-nci change of
-  <https://github.com/derekross/linux-omamobile/pull/131> (its
+  <https://github.com/omamobile/linux-omamobile/pull/131> (its
   `core.c` is in the running tree, blob 77fc35b61da5), which turns the
   ST54L's NFC mode on after init; it doesn't lift the rule. NFC still
   loses its NCI state across s2idle
-  (<https://github.com/derekross/omamobile/issues/132>,
-  <https://github.com/derekross/omamobile/pull/137>), so NFC must not
+  (<https://github.com/omamobile/omamobile/issues/132>,
+  <https://github.com/omamobile/omamobile/pull/137>), so NFC must not
   poll through these cycles.
 - **If a cycle doesn't come back** (no wake within 5 minutes, no answer on
   the cable): Power held about 30 s, then Power. Then, before anything
@@ -479,7 +479,7 @@ Preconditions for the whole runbook:
 **S1. Baseline, then MIF (risk low; attended for the cable).** Screen off,
 Wi-Fi as it runs, modem not started, cable out. The run is `tools/power-ab`
 with the systemd suspend mode of
-<https://github.com/derekross/omamobile/pull/157>, so S1 waits for
+<https://github.com/omamobile/omamobile/pull/157>, so S1 waits for
 #157 to merge:
 
 ```sh
@@ -1503,8 +1503,8 @@ integration tree has additional uncommitted UFS and device changes, so a
 result on `#43` alone does not establish that a clean source branch produces
 the same kernel. Identify its prerequisites without modifying another
 session's kernel branches.
-Read-only source audit (2026-11-04): UFS prerequisites [#57](https://github.com/derekross/linux-omamobile/pull/57)
-and [#99](https://github.com/derekross/linux-omamobile/pull/99) are merged
+Read-only source audit (2026-11-04): UFS prerequisites [#57](https://github.com/omamobile/linux-omamobile/pull/57)
+and [#99](https://github.com/omamobile/linux-omamobile/pull/99) are merged
 to `omamobile`. At published kernel commit
 `0a6f97a2eb5bf12f860e4c551c5bf4f8c4f3cb89`, the zumapro descriptor already
 has the clock-stop ordering and suspend callback; its initialization enables
@@ -3481,7 +3481,7 @@ success and failure cases; none of those results qualifies actual C2 sleep.
 
 The observed S2MPG14 stale alarm read and the separate #44 diagnostic's
 24 unprimed reads and 20 awake alarms were reported to Derek in
-[linux-omamobile#201](https://github.com/derekross/linux-omamobile/pull/201#issuecomment-6691845697).
+[linux-omamobile#201](https://github.com/omamobile/linux-omamobile/pull/201#issuecomment-6691845697).
 That report explicitly distinguishes #44's 50–51 µs delay from the
 published path's 50–100 µs delay and makes no UFS-fix claim.
 
@@ -4917,7 +4917,7 @@ Note (13:37): Dave's Power press and a cable tap on the screen lit the lock scre
 **#99, everyday path (2026-11-08, palmtop clock):** auto-sleep put the palmtop down at 13:41:07 (30 s after the screen went off behind the lock), the Power key woke it at 13:42:24 (wake IRQ 60, `Power`), no UFS error, root rw. Then a 6-hour series the way the palmtop really sleeps (`device/tegu/bringup/sleep-autosleep-series.sh`, N=12, S=1800): the daemon sleeps it, an RTC alarm every 30 minutes wakes it, the script arms the next alarm within the daemon's 5 s dark-resume grace. Started 14:00.
 14:36 (palmtop clock): the hour-long auto-sleep woke on its alarm (irq 56), no UFS error, suspends 3 this boot. The 6-hour auto-sleep series started 14:37 (`sleep-autosleep-series.sh`, N=12, S=1800; watcher `sleep-autosleep-watch.sh` on the laptop, hang threshold 45 min).
 Auto-sleep series, cycle 1 (15:06 palmtop clock): 1802 s, alarm wake, no UFS error. The systemd runtime-watchdog drop-in (`x-sleep-test-watchdog.conf`) is removed again at the next awake window: #99 has no watchdog diagnostic, so stock applies.
-16:10 (laptop): kernel PR opened, [linux-omamobile#224](https://github.com/derekross/linux-omamobile/pull/224) (`tegu-suspend-fixes` at 0fc569e7b, signed off by Dave), linked from #409.
+16:10 (laptop): kernel PR opened, [linux-omamobile#224](https://github.com/omamobile/linux-omamobile/pull/224) (`tegu-suspend-fixes` at 0fc569e7b, signed off by Dave), linked from #409.
 Auto-sleep series: cycles 1-3 clean (1802 s each); cycle 4 ended after 72 s by the Power key (16:08 palmtop clock, a press at the palmtop), counted as a short clean wake; the alarm re-armed for cycle 5.
 
 20:25 (palmtop clock, 2026-11-08): the 6-hour auto-sleep series is done, 12 of 12 cycles clean (`sleep-autosleep-series.sh`, N=12, S=1800, `7.3.0-rc6-omamobile-tegu-s2mpg15-m1-g991042e2eff3-dirty` #99: C2 at runtime, WFI in s2idle, UFS pins re-applied on resume). Every cycle: the RTC alarm woke the palmtop after 1801-1803 s (wake irq 56, the PMIC), the storage came back (0 UFS link or I/O errors), no oops; cycle 4 was the power key (irq 60, 72 s in). With the one-hour sleep and the three before the series, 15 wakes this boot, all clean, the everyday path (the shell's auto-sleep behind the lock, no series script sleeping): the same kernel's 300 of 300 from the series script now stands on the path the owner uses.
@@ -5126,7 +5126,7 @@ With it the count with the PM switches on is 701 sleeps woken by the alarm and n
 
 - So the hang is the access, not the switch, and it is a matter of microseconds: a USI register read in the first moments after its gates are opened never returns. That is why the function tracer hid it for 701 sleeps, and why it showed about once in 55 resumes and not every time: the resume does it once per USI, the module a thousand times in a few milliseconds.
 - Awake the watchdog ends it, so the test needs no buttons. In a sleep nothing does, and the palmtop waits.
-- **The fix** is [linux-omamobile#247](https://github.com/derekross/linux-omamobile/pull/247): PCLK, IP and SOURCE of USI2 and USI3 critical. On the published tip `2db2bc35b` with only that change (`7.3.0-rc6-omamobile-push1-gd74c5bd9dd0e`, build #11, defconfig and main's `omamobile.config`, no debug switches) the six gates read `clk_enable_count` 1 or 2 and `CLK_IS_CRITICAL`, and the module with no wait ran 2,000,000 rounds on USI3 and 2,000,000 on USI2, the function gate off after none of them.
+- **The fix** is [linux-omamobile#247](https://github.com/omamobile/linux-omamobile/pull/247): PCLK, IP and SOURCE of USI2 and USI3 critical. On the published tip `2db2bc35b` with only that change (`7.3.0-rc6-omamobile-push1-gd74c5bd9dd0e`, build #11, defconfig and main's `omamobile.config`, no debug switches) the six gates read `clk_enable_count` 1 or 2 and `CLK_IS_CRITICAL`, and the module with no wait ran 2,000,000 rounds on USI3 and 2,000,000 on USI2, the function gate off after none of them.
 - **Sleeps on that build.** Ten attended, 06:54 to 07:07, the owner watching the screen go dark and come back: 10 of 10, 59.3 to 60.3 s, `pm_wakeup_irq` 53 each, no UFS line. Two RTC differences were off (41 s and 67 s; the others 62 s): this build is the published tip, which doesn't have kernel #245's RTC wait.
 - **Then 300 of 300 with his yes**, 07:08 to 14:27 MST: 59.2 to 60.3 s by the kernel log, each woken by the alarm, no UFS line, link failure or oops; `suspend_stats` 310 and 0 for the boot. The script's RTC difference read 62 or 63 s in 224 cycles and 8 to 108 s in 76, the reading #245 fixed; the kernel log's times are the count.
 - **Touch and GNSS on that build**, with the owner at the palmtop, for #247's review: touch in the session on the boot the 300 ran on (the touch interrupt count 62 to 292 while he unlocked and opened apps, no SPI or `synaptics-tcm` error line); after a clean reboot with the modem up, one GNSS session of 150 s with 104 of its 109 GGA sentences fixed, and no `-110`, `I/O Error` or `failed to transfer` line in the boot.

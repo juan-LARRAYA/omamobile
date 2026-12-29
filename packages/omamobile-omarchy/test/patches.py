@@ -601,6 +601,14 @@ SUPPLIES = {
     "phone-controller-charging": [("hid-0005:054C:0CE6.0003-battery", "Battery", "1", "40", "Charging", "", "Device"),
                                   ("max170xx_battery", "Battery", "1", "64", "Discharging", "", ""),
                                   ("usb", "USB", "", "", "Not charging", "0", "")],
+    # husky on a kernel with TCPM and no charger driver, on the cable: the port's
+    # tcpm-source-psy is online, nothing charges, the battery drains
+    "tcpm-no-charger": [("max170xx_battery", "Battery", "1", "64", "Discharging", ""),
+                        ("tcpm-source-psy-2-0025", "USB", "", "", "", "1")],
+    # cheetah with the charger driver: the charger online beside the port's supply
+    "tcpm-with-charger": [("max170xx_battery", "Battery", "1", "64", "Discharging", ""),
+                          ("max77759-charger", "USB", "", "", "Charging", "1"),
+                          ("tcpm-source-psy-0-0025", "USB", "", "", "", "1")],
     # a desktop with only a controller: a present Device-scope battery is no battery
     "desktop-controller": [("ps-controller-battery-02:00:00:00:00:01", "Battery", "1", "100", "Full", "", "Device")],
 }
@@ -613,6 +621,7 @@ WANT = {
     "charger-offline": (True, 53, False, False),
     "phone-with-controller": (True, 64, False, False), "phone-controller-charging": (True, 64, False, False),
     "desktop-controller": (False, -1, False, False),
+    "tcpm-no-charger": (True, 64, False, False), "tcpm-with-charger": (True, 64, True, False),
 }
 
 
@@ -667,11 +676,13 @@ def lock_battery(t, root):
         # skipped in bash, before its capacity is read: no line for it.
         lines = [l for l in out.stdout.split("\n") if l]
         peripherals = [s for s in supplies if len(s) > 6 and s[6] == "Device"]
-        skipped = len(lines) == len(supplies) - len(peripherals) and not any(p[3] in l.split("\t") for p in peripherals for l in lines)
+        # TCPM's port supply is skipped in bash too: it is not a charger.
+        tcpm = [s for s in supplies if s[0].startswith("tcpm-source-psy-")]
+        skipped = len(lines) == len(supplies) - len(peripherals) - len(tcpm) and not any(p[3] in l.split("\t") for p in peripherals for l in lines)
         if out.stderr or not got or got[:4] != want or (want[0] and not got[4]) or (not want[0] and got[4]) or not skipped:
             bad.append((name, got, lines if not skipped else "", out.stderr.strip()[:80]))
     ok(not bad, "real omarchy: the lock's battery reads the supplies as omamobile-update does, a charger online is "
-       "charging, a peripheral's Device-scope battery is skipped unread, no battery is nothing (0026)%s"
+       "charging, TCPM's port supply is not a charger, a peripheral's Device-scope battery is skipped unread, no battery is nothing (0026)%s"
        % (" " + repr(bad) if bad else ""))
     # A sysfs read that never returns (a FIFO nobody writes): the lock's argv
     # ends it through timeout(1), non-zero, and the output so far parses to

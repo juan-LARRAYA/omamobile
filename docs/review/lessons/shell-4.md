@@ -3,6 +3,87 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-454. A test that can't fail, or that reads the host, is not a test.**
+  Three in one round: device-raven's new line grepped a variable that
+  doesn't exist in a file that doesn't exist, behind `2>/dev/null` (#401); a
+  "not installed" case put `/usr/bin` after its fakes, so `shutil.which`
+  found the phone's real binary (#408); and a proposed layout check would
+  have read `/usr/share/X11/xkb` on the build machine (#413). *Check:* the
+  path and the pattern exist at the head (mutate once); a probe's `PATH`
+  holds only fakes; a generated-file check reads an input pinned in the
+  repository with its version. Extends L-234 and L-410. *From:* #401, #408,
+  issue #413, round 39, 2026-11-03.
+  Again in round 44: a "some `c N:*` line exists" pattern on #493 matched
+  unrelated wildcard lines (`c 5:*`, `c 136:*`); found by deleting the line
+  under test.
+  Again in round 45: #501's "reaches the MANIFEST" case read what its stub
+  `docker` printed, so it proved the plumbing and not the producer, and #505's
+  `tests/dipper-probe` checked that its needles are in `initramfs-inside.sh`,
+  always true, instead of feeding the real `initramfs/init` through the patch
+  step.
+- **L-467. `RestartPreventExitStatus=` covers the main process only; a
+  pre-start refusal that must not be retried uses `ExecCondition=`.** #371's
+  `ExecStartPre=` check exited 3 with `RestartPreventExitStatus=3`; on
+  systemd 262 that pair restarted five times, as without the line, while
+  `ExecCondition=` with exit 3 skipped the start with no restart. *Check:*
+  for any "a refusal isn't retried" claim, find which process exits, and
+  reproduce it with `systemd-run --user -p Restart=on-failure …` in a
+  minute. Extends L-174 and L-454. *From:* #371, round 40, 2026-11-04.
+- **L-468. A cleanup added to one exit function covers only the exits that
+  call it.** #424 released the modem's sleep block in `refuse()`, but a
+  failing first `modprobe` exits through `set -e` before any driver loads
+  and keeps the block, the #390 symptom. *Check:* list every exit of the
+  script before the guarded step (refusals, `set -e` failures, `exit`) and
+  ask which ones the cleanup misses. Extends L-14. *From:* #424, round 40,
+  2026-11-04.
+- **L-469. A udev rule keyed on a kernel name pattern is checked against
+  every device the subsystem creates under that name.**
+  `KERNEL=="hci[0-9]*"` also matched the per-connection `hci0:N` devices, so
+  each Bluetooth connection started the address unit and left a failed one;
+  `DRIVERS==` didn't help. *Check:* read the subsystem's `struct
+  device_type` names and require `ENV{DEVTYPE}==` where there is more than
+  one. *From:* #423, round 40, 2026-11-04.
+- **L-470. A Quickshell `FileView` fix for a file that doesn't exist yet
+  re-arms the watch, not just the first read; and a poll "until the file
+  appears" is checked on phones where it never does.**
+  `updateWatchedFiles()` runs only when `path` or `watchChanges` changes and
+  a failed `addPath()` isn't retried, so #425's timer would load the state
+  once and then follow nothing, while polling forever on phones without the
+  fingerprint stack. *Check:* read `src/io/fileview.cpp` at the phone's
+  Quickshell version and walk the scenario (no directory, file created, then
+  a change), and list the devices where the awaited file is never created.
+  Extends L-289 and L-302. *From:* #425, round 41, 2026-11-05.
+- **L-495. A port of a hang-safe start script carries every guard of the
+  original, not only the marker.** #453 kept cheetah's hang marker but dropped
+  the "AoC already online" exit and the `/run` firmware marker, so a retry
+  could load firmware into a running AoC. *Check:* list every early `exit` in
+  the script the port follows and confirm each exists or is answered. Extends
+  L-170 and L-232. *From:* #453, round 42, 2026-11-07.
+- **L-496. A script that writes a module parameter at boot loads the module
+  first or orders itself after it.** #438's unit wrote
+  `/sys/module/gs_dsim_cmd/parameters/allow_tx` with nothing ordering it after
+  udev's autoload. *Check:* for each `/sys/module/<m>/parameters/` write, find
+  the `modprobe <m>` or `After=` before it, and what the failure path leaves.
+  *From:* #438, round 42, 2026-11-07.
+- **L-497. A helper added beside a bundled tool goes into the bundle with
+  it.** #467 added `tools/phone-ssh-proxy` next to `phone-ssh`, which
+  `tools/make-bundle` ships; the bundle's copy would lose the feature or fail.
+  *Check:* for each new file a bundled tool calls, `grep -n provision_tools
+  tools/make-bundle` and `tests/make-bundle-keys`. Extends L-421. *From:*
+  #467, round 42, 2026-11-07.
+- **L-498. An extracted Omarchy package is read through its own `usr/bin`.**
+  `usr/share/omarchy/bin/*` are absolute links to `/usr/bin`, and the review
+  laptop runs Omarchy, so a grep or patch on the extracted `bin/` reads, or
+  writes, the host's files; one grep this round answered from the laptop.
+  *Check:* replace each absolute link with the package's copy first (`find
+  -type l -lname '/*'` empty). Extends L-454. *From:* #471, round 42,
+  2026-11-07.
+- **L-499. A stand-in named after an upstream stage replaces it in every
+  release that calls that name, the pinned one included.** #471's
+  `omarchy-update-system-pkgs` looked 4.5-only, but 4.0.6's `omarchy-update`
+  calls it too. *Check:* grep each Omarchy version's `usr/bin` for callers,
+  and compare the stand-in's environment with the original's (`LC_ALL=C`).
+  Extends L-233. *From:* #471, round 42, 2026-11-07.
 - **L-500. A base-system requirement a new upstream release adds is checked
   everywhere the release enforces it.** #447 reported one migration, but the
   same `/run 755` check guards 4.5's update inhibitor and an AbortOnFail hook

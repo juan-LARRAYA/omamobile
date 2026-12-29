@@ -5,7 +5,7 @@ pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
 pkgdesc="Omamobile ModemManager-compatible bridge: org.freedesktop.ModemManager1 served from omamobile-sitd"
 arch=(aarch64)
-url="https://github.com/derekross/omamobile"
+url="https://github.com/omamobile/omamobile"
 license=(MIT)
 depends=(python python-gobject glib2 dbus polkit 'omamobile-modem-sit>=0.3.0')
 checkdepends=(dbus)

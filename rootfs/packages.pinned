@@ -27,10 +27,12 @@
 d367067c1e35d6e99f7cd921e0a55ec6e46cb0d2bc681b1a4b39254c8c0416e7 https://pkgs.omarchy.org/stable/aarch64/omarchy-4.5.0-3-aarch64.pkg.tar.zst https://pkgs.omamobile.org/stable/aarch64/omarchy-4.5.0-3-aarch64.pkg.tar.zst
 2a81decbaeb873a354f2b9728cd0dfc8b633af101eed98e3945e2b6bf55c8c58 https://pkgs.omarchy.org/stable/aarch64/omarchy-settings-4.5.0-3-aarch64.pkg.tar.zst https://pkgs.omamobile.org/stable/aarch64/omarchy-settings-4.5.0-3-aarch64.pkg.tar.zst
 
-# aquamarine 0.16.0 (Arch Linux ARM's, signed by its build key 68B3537F...):
-# [omarchy] comes before Arch Linux ARM's repositories, and Omarchy's stable
-# aarch64 aquamarine 0.15.1 provides only libaquamarine.so=14, while our
-# Hyprland 0.57 (and Arch Linux ARM's hyprtoolkit) need so=15. Without this
-# a phone installed before 2026-11-03 can't update and a fresh image can't be
-# built (#433). Unpin when Omarchy's stable channel has 0.16.
-1c4c6766b1a56099044cd408b6788855c9d94adcff6409f9c1eafd4d1e650bb4 https://fl.us.mirror.archlinuxarm.org/aarch64/extra/aquamarine-0.16.0-1-aarch64.pkg.tar.xz https://pkgs.omamobile.org/stable/aarch64/aquamarine-0.16.0-1-aarch64.pkg.tar.xz
+# aquamarine 0.16.0-2 (Arch Linux ARM's, signed by its build key 68B3537F...):
+# [omarchy] comes before Arch Linux ARM's repositories, and its aarch64
+# aquamarine 0.16.0-1.4 still needs libdisplay-info.so=3, while Arch Linux ARM
+# has had libdisplay-info 0.4 (so=4) since 2026-12-20 and its mpv needs it.
+# Without this a phone can't update and a fresh image can't be built (#1611;
+# #433 was the first time). mesa 1:26.2.4-1.5 is the matching rebuild of
+# vulkan-panfrost: publish the two together. Unpin when Omarchy's stable
+# channel has an aquamarine built against so=4.
+3dfe809ae12b045a3fab8eb81c7595973c9b917be5f4740b789f7c6fcd724c3b https://fl.us.mirror.archlinuxarm.org/aarch64/extra/aquamarine-0.16.0-2-aarch64.pkg.tar.xz https://pkgs.omamobile.org/stable/aarch64/aquamarine-0.16.0-2-aarch64.pkg.tar.xz

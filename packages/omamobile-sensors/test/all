@@ -140,6 +140,93 @@ assert len(sent(usf.REQ_STOP_SAMPLING)) == 1
 PY
 pass "gyroscope rates, records, AoC clock and USF backend"
 
+PYTHONPATH=lib OMAMOBILE_SENSORS_LOCAL_REGISTRY="$tmp/local-registry" python3 - "$tmp" <<'PY' || fail "registry load order"
+import os, sys
+tmp = sys.argv[1]
+sys.argv = ['x']
+import usf, usf_backend as b
+os.makedirs(os.environ['OMAMOBILE_SENSORS_LOCAL_REGISTRY'])
+seen = []
+class Client:
+    def get_server(self, uuid): return 1
+    def registry_get(self, reg, path): return []          # not loaded yet
+usf.load_registry = lambda client, dirs, cdt, out=None, optional_dirs=(): seen.append((list(dirs), list(optional_dirs)))
+usf.device_cdt = lambda: 0
+b.aoc_settle = lambda: None
+b.factory_calibration = lambda target: open(os.path.join(target, 'cal.reg'), 'w').close()
+stock = os.path.join(tmp, 'stock-registry'); os.makedirs(stock)
+b.REGISTRY_DIRS = (stock,)
+backend = b.UsfBackend.__new__(b.UsfBackend)
+backend.client = Client()
+backend._ensure_registry()
+dirs, optional = seen[0]
+assert dirs[0] == stock and dirs[-1] == os.environ['OMAMOBILE_SENSORS_LOCAL_REGISTRY'], dirs
+assert len(dirs) == 3, dirs                               # stock, factory calibration, local: in that order
+assert optional == [os.environ['OMAMOBILE_SENSORS_LOCAL_REGISTRY']], optional   # only the owner's dir is soft
+PY
+pass "registry: stock scripts, factory calibration, then the owner's scripts"
+
+# A refused owner script is logged and skipped; the load still ends loaded=1.
+# A refusal in a stock directory still raises (those values are needed).
+PYTHONPATH=lib python3 - "$tmp" <<'PY' || fail "owner registry failure is skipped"
+import os, sys
+import usf
+tmp = sys.argv[1]
+stock = os.path.join(tmp, 'rsoft-stock'); owner = os.path.join(tmp, 'rsoft-owner')
+os.makedirs(stock); os.makedirs(owner)
+open(os.path.join(stock, 'a.reg'), 'wb').write(b'stock')
+open(os.path.join(owner, '00-good.reg'), 'wb').write(b'ok')
+open(os.path.join(owner, '10-bad.reg'), 'wb').write(b'boom')     # the AoC refuses this one
+open(os.path.join(owner, 'notes.txt'), 'w').write('not a .reg')  # skipped by extension
+
+class Client:
+    def __init__(self): self.loaded = []; self.set = []
+    def get_server(self, uuid): return 1
+    def registry_load_script(self, reg, text, cdt, mlb=0):
+        if text == b'boom':
+            raise usf.UsfError('registry load failed')
+        self.loaded.append(text)
+    def registry_set(self, reg, path, props): self.set.append((path, props))
+
+import io
+c = Client(); log = io.StringIO()
+usf.load_registry(c, [stock, owner], 0, out=log, optional_dirs=[owner])
+# the good stock and owner scripts loaded, the bad one didn't, and the end marker is set
+assert c.loaded == [b'stock', b'ok'], c.loaded
+assert c.set[-1] == ('/', [('loaded', '1')]), c.set
+assert '10-bad.reg' in log.getvalue() and 'refused' in log.getvalue(), log.getvalue()
+
+# the same refusal in a stock (non-optional) directory is fatal
+open(os.path.join(stock, 'z-bad.reg'), 'wb').write(b'boom')
+c2 = Client()
+try:
+    usf.load_registry(c2, [stock, owner], 0, out=io.StringIO(), optional_dirs=[owner])
+    raise SystemExit('a refused stock script should have raised')
+except usf.UsfError:
+    pass
+assert ('/', [('loaded', '1')]) not in c2.set, c2.set   # loaded=1 is not set when a stock script fails
+PY
+pass "registry: a refused owner script is skipped, a refused stock script stops the load"
+
+# hyprctl: a missing or hung binary gives a failed result, never an exception
+PYTHONPATH=lib python3 - "$tmp" <<'PY' || fail "hyprctl timeout and OSError"
+import os, subprocess, sys
+import autorotate as a
+os.environ['PATH'] = sys.argv[1]            # no hyprctl on PATH: OSError
+r = a.hyprctl('monitors')
+assert r.returncode == 1 and r.stdout == '', r
+def hung(*args, **kw):
+    assert kw.get('timeout') == 5, kw
+    raise subprocess.TimeoutExpired(args[0], kw['timeout'])
+subprocess.run = hung
+r = a.hyprctl('eval', 'x')
+assert r.returncode == 1 and 'timed out' in r.stderr, r
+PY
+pass "hyprctl timeout and OSError"
+
+PYTHONPATH=lib python3 -B test/autorotate_reload.py || fail "autorotate after a config reload"
+pass "autorotate applies the rotation again after a Hyprland config reload"
+
 # D-Bus round trip on a private session bus: test backend -> autorotate (dry run)
 if command -v dbus-run-session >/dev/null; then
   # A private state directory: the user's own rotation lock must not apply
@@ -158,11 +245,87 @@ if command -v dbus-run-session >/dev/null; then
   pass "the lock screen stays portrait"
 fi
 
+# the lock check: only a clear "unlocked" from every compositor that answers opens the stream
+mkdir -p "$tmp/lock"
+PYTHONPATH=lib python3 - "$tmp/lock" <<'PY' || fail "lock check"
+import os, socket, subprocess, sys, time
+import lock_watch as lw
+run, YES, NO = sys.argv[1] + '/run', '{ "locked": true }', '{\n    "locked": false\n}'
+def say(name, text):
+    with open(f'{sys.argv[1]}/{name}.new', 'w') as f:
+        f.write(text)
+    os.rename(f'{sys.argv[1]}/{name}.new', f'{sys.argv[1]}/{name}')
+def serve(name):
+    p = subprocess.Popen([sys.executable, 'test/compositor.py', run, name, f'{sys.argv[1]}/{name}'])
+    path = f'{run}/1000/hypr/{name}/.socket.sock'
+    while True:
+        try:
+            if lw.ask(path) is not None:
+                return p
+        except (OSError, ValueError):
+            return p
+        time.sleep(0.02)
+assert not lw.unlocked(run), 'no compositor'
+say('a', NO); a = serve('a')
+assert lw.unlocked(run)
+for text in (YES, '', 'unknown request', '{}', '[]', '{"locked": null}', '{"locked": 0}'):
+    say('a', text)
+    assert not lw.unlocked(run), text
+say('a', NO); say('b', YES); b = serve('b')
+assert not lw.unlocked(run), 'one of two is locked'
+say('b', NO)
+assert lw.unlocked(run)
+b.kill(); b.wait()
+assert lw.unlocked(run), 'the socket of a compositor that has gone does not count'
+# a compositor that hangs: locked, and the answer does not take long
+h = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+os.makedirs(f'{run}/1000/hypr/c'); h.bind(f'{run}/1000/hypr/c/.socket.sock'); h.listen(8)
+t = time.monotonic()
+assert not lw.unlocked(run) and time.monotonic() - t < 1
+h.close()
+# an old "unlocked" runs out
+now = [100.0]
+w = lw.LockWatch(run, None, clock=lambda: now[0])
+assert not w.open and w.check() and w.open
+now[0] += lw.FRESH
+assert not w.open
+a.kill(); a.wait()
+assert not lw.unlocked(run), 'the last compositor has gone'
+PY
+pass "the lock check"
+
+# the gyroscope is off and its stream silent while the phone is locked; the claim stays
+if command -v dbus-run-session >/dev/null; then
+  mkdir -p "$tmp/locked"
+  GIO_USE_VFS=local dbus-run-session -- bash -c '
+    say() { echo "{\"locked\": $1}" > "$1.new"; mv "$1.new" answer; }
+    here=$PWD; cd "$1"; say false
+    python3 "$here/test/compositor.py" "$1/run" a "$1/answer" & c=$!
+    PYTHONPATH=$here/lib python3 "$here/lib/sensor_proxy.py" --backend test --session --runtime-dir "$1/run" 2> proxy.log & p=$!
+    sleep 1
+    python3 "$here/lib/gyro.py" --session --rate 200 --duration 4 > records.txt 2>/dev/null & g=$!
+    sleep 1.2; say true; sleep 1.5; say false
+    wait $g
+    say true; timeout 3 python3 "$here/lib/gyro.py" --session --rate 200 --duration 1 > born-locked.txt 2>/dev/null
+    sleep 0.3; kill $p $c' _ "$tmp/locked" || true
+  # one gap, about as long as the lock, with records on both sides and none lost in the count
+  awk 'NR > 1 && $1 - t > 500000000 { gaps++; gap = $1 - t; before = NR - 1 } { t = $1 }
+       END { exit !(gaps == 1 && gap > 1000000000 && gap < 2500000000 && before > 50 && NR - before > 50) }' \
+    "$tmp/locked/records.txt" || { cat "$tmp/locked/proxy.log" >&2; fail "the stream stops for the lock and goes on after it"; }
+  if grep -q '^[0-9]' "$tmp/locked/born-locked.txt"; then fail "a claim made while locked reads nothing"; fi
+  sed -n 's/^test backend: //p' "$tmp/locked/proxy.log" > "$tmp/locked/events"
+  printf '%s\n' 'gyro at 240 Hz' 'gyro stopped' 'gyro at 240 Hz' 'gyro stopped' |
+    diff -u - "$tmp/locked/events" || fail "the gyroscope is off while the phone is locked"
+  pass "no gyroscope records while the phone is locked"
+fi
+
 # gyroscope over D-Bus: an fd stream, the fastest claim sets the rate, and
 # closing the socket, dying and ReleaseGyroscope all end a claim
 if command -v dbus-run-session >/dev/null; then
   GIO_USE_VFS=local dbus-run-session -- bash -c '
-    PYTHONPATH=lib python3 lib/sensor_proxy.py --backend test --session 2> "$1/gyro-proxy.log" & p=$!
+    echo "{\"locked\": false}" > "$1/unlocked"
+    python3 test/compositor.py "$1/gyro-run" a "$1/unlocked" & c=$!
+    PYTHONPATH=lib python3 lib/sensor_proxy.py --backend test --session --runtime-dir "$1/gyro-run" 2> "$1/gyro-proxy.log" & p=$!
     sleep 1
     python3 lib/gyro.py --session --rate 200 --duration 1.5 --stats > "$1/gyro-stats.txt" 2>&1
     python3 lib/gyro.py --session --rate 100 --duration 3 > "$1/gyro-slow.txt" 2>/dev/null & s=$!
@@ -172,7 +335,7 @@ if command -v dbus-run-session >/dev/null; then
     python3 lib/gyro.py --session --duration 30 > /dev/null 2>&1 & k=$!
     sleep 1; kill -9 $k; wait $k 2>/dev/null
     python3 test/gyro_release.py > "$1/gyro-release.txt" 2>&1 || echo FAILED >> "$1/gyro-release.txt"
-    sleep 0.5; kill $p' _ "$tmp" || true
+    sleep 0.5; kill $p $c' _ "$tmp" || true
   grep -q "240.0 Hz" "$tmp/gyro-stats.txt" || { cat "$tmp/gyro-stats.txt" >&2; fail "gyroscope stream at 240 Hz"; }
   grep -q "dropped (seq gaps)  0" "$tmp/gyro-stats.txt" || fail "gyroscope stream drops nothing"
   grep -c FAILED "$tmp/gyro-release.txt" >/dev/null && { cat "$tmp/gyro-release.txt" >&2; fail "ReleaseGyroscope ends the stream"; }
@@ -189,12 +352,14 @@ fi
 ./install "$tmp/root"
 for f in usr/bin/omamobile-sensor-proxy usr/bin/omamobile-autorotate usr/bin/omamobile-usf usr/bin/omamobile-gyro \
          usr/lib/omamobile-sensors/usf.py usr/lib/omamobile-sensors/usf_backend.py usr/lib/omamobile-sensors/gyro.py \
-         usr/lib/omamobile-sensors/sensor_proxy.py usr/lib/omamobile-sensors/autorotate.py \
+         usr/lib/omamobile-sensors/sensor_proxy.py usr/lib/omamobile-sensors/lock_watch.py usr/lib/omamobile-sensors/autorotate.py \
          usr/lib/systemd/system/omamobile-sensor-proxy.service usr/lib/systemd/user/omamobile-autorotate.service \
-         usr/share/dbus-1/system.d/net.hadess.SensorProxy.conf; do
+         usr/share/dbus-1/system.d/net.hadess.SensorProxy.conf usr/lib/udev/rules.d/70-omamobile-sensors.rules; do
   [[ -e $tmp/root/$f ]] || fail "install stages $f"
 done
 [[ $(find "$tmp/root" -path '*wants*' -name '*.service' -printf '%P\n') == usr/lib/systemd/system/multi-user.target.wants/omamobile-sensor-proxy.service ]] ||
   fail "only the sensor proxy is enabled"
 [[ -e $tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-sensor-proxy.service ]] || fail "the proxy link resolves"
+grep -qx 'SUBSYSTEM=="aoc_chan", KERNEL=="acd-com.google.usf\*", MODE="0600"' "$tmp/root/usr/lib/udev/rules.d/70-omamobile-sensors.rules" ||
+  fail "only root opens the AoC's sensor channel"
 pass "install stages the package, enables only the sensor proxy"

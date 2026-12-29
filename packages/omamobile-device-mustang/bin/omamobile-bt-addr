@@ -1,0 +1,82 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Give the Bluetooth controller the phone's real address, as Android does.
+# The bootloader writes it into the device tree at every boot
+# (/chosen/config/bt_addr); BCM4390B1 otherwise falls back to OTP/default
+# (e.g. AA:AA:AA:AA:AA:AA on ROM fallback).
+#   omamobile-bt-addr hciN   (started by udev through omamobile-bt-addr@.service)
+set -euo pipefail
+
+hci=${1:?Usage: omamobile-bt-addr hciN}
+index=${hci#hci}
+[[ $index =~ ^[0-9]+$ ]] || { echo "not a controller: $hci" >&2; exit 1; }
+source=${OMAMOBILE_BT_ADDR_SOURCE:-/proc/device-tree/chosen/config/bt_addr}
+[[ -s $source ]] || exit 0
+addr=$(tr -d '\0[:space:]' < "$source" | tr 'a-f' 'A-F')
+
+# A unicast, globally administered, non-zero address only, like the Wi-Fi one.
+[[ $addr =~ ^[0-9A-F]{2}(:[0-9A-F]{2}){5}$ ]] || exit 0
+[[ $addr != "00:00:00:00:00:00" ]] || exit 0
+(( (16#${addr:0:2} & 3) == 0 )) || exit 0
+
+btmgmt_bin=${OMAMOBILE_BT_ADDR_MGMT_BIN:-btmgmt}
+if ! command -v "$btmgmt_bin" >/dev/null 2>&1; then
+  echo "omamobile-bt-addr: $btmgmt_bin not installed; skipping $hci address configuration" >&2
+  exit 0
+fi
+
+poll_up=${OMAMOBILE_BT_ADDR_WAIT_SEC:-0.5}
+poll_readd=${OMAMOBILE_BT_ADDR_READD_SEC:-0.1}
+wait_steps=${OMAMOBILE_BT_ADDR_WAIT_STEPS:-60}
+readd_steps=${OMAMOBILE_BT_ADDR_READD_STEPS:-100}
+
+# Wait for the controller management index to become ready after firmware load.
+info=""
+for (( i = 0; i < wait_steps; i++ )); do
+  info=$("$btmgmt_bin" --index "$index" info 2> /dev/null || true)
+  [[ $info == *"current settings:"* ]] && break
+  sleep "$poll_up"
+done
+[[ $info == *"current settings:"* ]] || { echo "$hci never finished its setup" >&2; exit 1; }
+
+if grep -qiE "addr $addr([[:space:]]|$)" <<< "$info"; then
+  exit 0
+fi
+
+# Set Public Address needs the controller powered off. Power it on once first
+# if needed so the kernel completes initial setup before cycling power around
+# public-addr, then leave it powered on.
+powered=$(grep -c 'current settings:.*powered' <<< "$info" || true)
+if (( !powered )); then
+  "$btmgmt_bin" --index "$index" power on > /dev/null
+  info=$("$btmgmt_bin" --index "$index" info 2> /dev/null || true)
+  grep -q 'current settings:.*powered' <<< "$info" || {
+    echo "$hci did not power on before address configuration" >&2
+    exit 1
+  }
+fi
+"$btmgmt_bin" --index "$index" power off > /dev/null
+"$btmgmt_bin" --index "$index" public-addr "$addr" > /dev/null
+
+info=""
+for (( i = 0; i < readd_steps; i++ )); do
+  info=$("$btmgmt_bin" --index "$index" info 2> /dev/null || true)
+  [[ $info == *"current settings:"* ]] && break
+  sleep "$poll_readd"
+done
+[[ $info == *"current settings:"* ]] || {
+  echo "$hci did not return after address configuration" >&2
+  exit 1
+}
+
+"$btmgmt_bin" --index "$index" power on > /dev/null
+info=$("$btmgmt_bin" --index "$index" info 2> /dev/null || true)
+grep -q 'current settings:.*powered' <<< "$info" || {
+  echo "$hci did not power on after address configuration" >&2
+  exit 1
+}
+grep -qiE "addr $addr([[:space:]]|$)" <<< "$info" || {
+  echo "$hci address does not match the bootloader" >&2
+  exit 1
+}
+exit 0

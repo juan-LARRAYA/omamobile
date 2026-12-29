@@ -260,9 +260,9 @@ procedure and supported single-slot writer are still required before a flash.
 the image used kernel release
 `7.3.0-rc6-omamobile-push1-g2a318a96ae9d-dirty` with its matching DTB: UFS up
 (all six LUNs, ext4 mounts), USB NCM gadget, dropbear, gpio-keys, 8 CPUs and
-5.7 GB RAM. This records the historical first-light tree; kernel PRs [#218](https://github.com/derekross/linux-omamobile/pull/218),
-[#219](https://github.com/derekross/linux-omamobile/pull/219) and
-[#220](https://github.com/derekross/linux-omamobile/pull/220) are later
+5.7 GB RAM. This records the historical first-light tree; kernel PRs [#218](https://github.com/omamobile/linux-omamobile/pull/218),
+[#219](https://github.com/omamobile/linux-omamobile/pull/219) and
+[#220](https://github.com/omamobile/linux-omamobile/pull/220) are later
 successor changes and are not the code tested in that boot; FTS5 PR #219 is now
 merged into linux-omamobile. The diagnostic image's guard allowed `userdata` and `logdump`
 writes. A temporary init widened the allowlist to include `logdump` and used
@@ -359,7 +359,7 @@ the unpublished kernel release above, registered `stmfts` and a physical tap
 produced `ABS_MT_POSITION_X`. That observation is not a test of the current
 kernel PRs. The current driver and Dipper node were tested on 2026-11-12; see
 the corrected FTS5 RAM image above. The public successor series and its binding are in
-[kernel PR #219](https://github.com/derekross/linux-omamobile/pull/219).
+[kernel PR #219](https://github.com/omamobile/linux-omamobile/pull/219).
 The upstream v8 cover letter states it was tested on Xiaomi Mi 8:
 [FTS5 v8 cover letter](https://lists.openwall.net/linux-kernel/2026/09/25/2211),
 [FTS5 driver patch](https://lists.openwall.net/linux-kernel/2026/09/25/2213),

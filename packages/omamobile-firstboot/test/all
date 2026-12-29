@@ -87,7 +87,7 @@ refuse() {
   if out=$(check "$conf"); then fail "refuses $why"; fi
   [[ -n $out ]] || fail "says why it refuses $why"
 }
-for name in root alarm omamobile omandroid omarchy sddm systemd-network nobody bin; do
+for name in root alarm omamobile omandroid omarchy sddm systemd-network nobody bin users video; do
   good | sed "s/^USERNAME=.*/USERNAME=$name/" | refuse "reserved user $name"
 done
 good | sed 's/^USERNAME=.*/USERNAME=Alice/' | refuse "an upper-case user name"
@@ -193,6 +193,7 @@ cp "$t/filled.conf" "$R/etc/omamobile/firstboot.conf"
 run || { cat "$t/run.out"; fail "a run with a good conf succeeds"; }
 grep -qx 'clock-set 2000000060' "$CALLS" || fail "clock advances to the newest installed keyring"
 [[ $(head -1 "$CALLS") == 'clock-set 2000000060' ]] || fail "clock is seeded before pacman-key"
+[[ $(grep '^pacman-key' "$CALLS" | tr '\n' ' ') == 'pacman-key --init pacman-key --populate ' ]] || fail "keys are created, then imported"
 pass "an offline clock is seeded before creating and importing keys"
 [[ ! -e $R/etc/omamobile/firstboot.conf ]] || fail "the conf is deleted after a run"
 [[ -f $R/var/lib/omamobile/firstboot/done ]] || fail "the run is recorded"
@@ -236,8 +237,10 @@ run || fail "without a conf, nothing to do"
 [[ ! -s $CALLS ]] || fail "without a conf, nothing runs"
 good | sed '/^WIFI_/d' > "$R/etc/omamobile/firstboot.conf"
 export TEST_NOW=2000000100
+mkdir -p "$R/etc/pacman.d/gnupg"; touch "$R/etc/pacman.d/gnupg/trustdb.gpg"
 run || { cat "$t/run.out"; fail "a second run succeeds"; }
 grep -q '^clock-set' "$CALLS" && fail "an accurate clock is never moved backwards"
+grep -q '^pacman-key --init' "$CALLS" || fail "an existing trustdb.gpg doesn't skip pacman-key --init"
 grep -q '^usermod -aG wheel,audio,video,input' "$CALLS" || fail "a second run updates the user it made"
 [[ $(grep -cxF "$KEY" "$R/home/alice/.ssh/authorized_keys") == 1 ]] || fail "a second run doesn't duplicate the key"
 pass "running again is safe"

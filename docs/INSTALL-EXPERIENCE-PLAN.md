@@ -911,7 +911,7 @@ never offered: that write stays a manual, named exception.
   The shared installer core (M3) is written in Rust, built natively for
   Linux, Windows and macOS and to WebAssembly for the web flasher, with one
   web UI shared by the site and the desktop app, in its own repository
-  (https://github.com/derekross/omamobile-installer).
+  (https://github.com/omamobile/omamobile-installer).
 - **D6. The build index's home:** beside `latest.json` on our server,
   inside a package in `[omamobile]`, or both; signed by the release key
   either way.

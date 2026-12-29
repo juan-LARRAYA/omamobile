@@ -3,11 +3,124 @@
 # Read-only check that this kernel and host can run Waydroid
 # (device/cheetah/WAYDROID-PLAN.md W0/W1). Prints one line per item and exits
 # 1 if anything required is missing. Touches nothing.
-#   omamobile-waydroid-check            the running kernel (/proc/config.gz)
+#   omamobile-waydroid-check                 the running kernel (/proc/config.gz)
+#   omamobile-waydroid-check --wait-resolver wait briefly for a host nameserver
 #   CONFIG_FILE=path omamobile-waydroid-check   a .config instead (tests, laptop)
 #   SYSFS_ROOT=dir                      a fake /sys: the render-node check then
 #                                       runs with CONFIG_FILE too (test/all)
 set -uo pipefail
+
+has_non_loopback_nameserver() {
+  local f=$1
+  [[ -r $f ]] || return 1
+  awk '
+    /^[[:space:]]*nameserver[[:space:]]+/ {
+      ns=$2
+      sub(/#.*/, "", ns)
+      if (ns != "" && ns != "127.0.0.53" && ns != "127.0.0.1" && ns != "::1" && ns != "localhost") {
+        found=1
+      }
+    }
+    END { exit(found ? 0 : 1) }
+  ' "$f"
+}
+
+resolvectl_dns_state() {
+  local bin=$1 out
+  command -v "$bin" >/dev/null 2>&1 || [[ -x $bin ]] || return 2
+  out=$("$bin" dns 2>/dev/null) || return 2
+  awk '
+    /:/ {
+      sub(/^[^:]*:/, "")
+      for (i = 1; i <= NF; i++) {
+        ns = $i
+        sub(/#.*/, "", ns)
+        if (ns != "" && ns != "127.0.0.53" && ns != "127.0.0.1" && ns != "::1" && ns != "localhost") {
+          found=1
+        }
+      }
+    }
+    END { exit(found ? 0 : 1) }
+  ' <<<"$out"
+}
+
+wait_resolver() {
+  local resolv_conf=${RESOLV_CONF:-/etc/resolv.conf}
+  local upstream_resolv_conf
+  if [[ -n ${UPSTREAM_RESOLV_CONF+x} ]]; then
+    upstream_resolv_conf=$UPSTREAM_RESOLV_CONF
+  elif [[ $resolv_conf == "/etc/resolv.conf" ]]; then
+    upstream_resolv_conf=/run/systemd/resolve/resolv.conf
+  else
+    upstream_resolv_conf=""
+  fi
+  local resolvectl_bin=${RESOLVECTL_BIN:-}
+  local nm_online_bin=${NM_ONLINE_BIN:-}
+  if [[ $resolv_conf == "/etc/resolv.conf" ]]; then
+    [[ -n $resolvectl_bin ]] || resolvectl_bin=resolvectl
+    [[ -n $nm_online_bin ]] || nm_online_bin=nm-online
+  fi
+  local wait_raw=${RESOLV_WAIT_SECONDS:-15}
+  local wait_seconds deadline resolv_rc
+  if ! [[ $wait_raw =~ ^[0-9]+$ ]]; then
+    echo "FAIL  RESOLV_WAIT_SECONDS must be a non-negative integer" >&2
+    return 2
+  fi
+  wait_seconds=$((10#$wait_raw))
+  if (( wait_seconds > 60 )); then
+    echo "FAIL  RESOLV_WAIT_SECONDS must not exceed 60" >&2
+    return 2
+  fi
+  deadline=$((SECONDS + wait_seconds))
+  while :; do
+    if has_non_loopback_nameserver "$resolv_conf"; then
+      echo "ok    resolver has a nameserver: $resolv_conf"
+      return 0
+    fi
+    resolv_rc=2
+    if [[ -n $resolvectl_bin ]]; then
+      if resolvectl_dns_state "$resolvectl_bin"; then
+        resolv_rc=0
+      else
+        resolv_rc=$?
+      fi
+    fi
+    if (( resolv_rc == 0 )); then
+      echo "ok    resolvectl reports an upstream nameserver"
+      return 0
+    elif (( resolv_rc == 2 )) && [[ -n $upstream_resolv_conf ]] && has_non_loopback_nameserver "$upstream_resolv_conf"; then
+      echo "ok    resolved has an upstream nameserver: $upstream_resolv_conf"
+      return 0
+    fi
+    if [[ -n $nm_online_bin ]] && { command -v "$nm_online_bin" >/dev/null 2>&1 || [[ -x $nm_online_bin ]]; }; then
+      if "$nm_online_bin" -q -t 0 >/dev/null 2>&1; then
+        echo "ok    NetworkManager reports online"
+        return 0
+      fi
+    fi
+    if (( SECONDS >= deadline )); then
+      echo "WARN  no upstream nameserver after ${wait_seconds}s ($resolv_conf); continuing offline" >&2
+      return 0
+    fi
+    sleep 0.5
+  done
+}
+
+case ${1:-} in
+  "") ;;
+  --wait-resolver)
+    if [[ $# -gt 1 ]]; then
+      echo "FAIL: unexpected argument: $2" >&2
+      exit 2
+    fi
+    wait_resolver
+    exit $?
+    ;;
+  *)
+    echo "FAIL: unknown argument: $1" >&2
+    exit 2
+    ;;
+esac
 
 cfg=${CONFIG_FILE:-/proc/config.gz}
 if [[ ! -r $cfg ]]; then

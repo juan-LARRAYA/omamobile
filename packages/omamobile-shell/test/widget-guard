@@ -33,6 +33,7 @@ Scope {
       var p = a.split(":")
       if (p[0] === "begin") root.guardBegin(p[1], p[2])
       if (p[0] === "end") root.guardEnd(p[1], true)
+      if (p[0] === "retry") root.guardRetry(p[1])
     })
   }
 }
@@ -59,6 +60,10 @@ expect() {
 
 fresh; start begin:w:h1; start
 expect "a shell death in the same boot holds the widget back" '[{}, {"w": "h1"}, {}]'
+start retry:w; start begin:w:h1,end:w
+expect "a widget held back runs again once asked for" '[{}, {}, {}]'
+start begin:w:h1; start retry:w,begin:w:h1; start
+expect "and is held back again if the shell dies again" '[{}, {"w": "h1"}, {}]'
 fresh; start begin:w:h1; reboot; start
 expect "loading when the system went down: a suspect, not a crash" '[{}, {}, {"w": "h1"}]'
 start begin:w:h1; reboot; start

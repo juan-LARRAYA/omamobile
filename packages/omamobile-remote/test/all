@@ -156,6 +156,51 @@ for sig in TERM HUP; do
   kill -KILL "$cpid" 2>/dev/null || true
 done
 
+# --- keep-awake runs that overlap: the last one to end removes the file
+hold() {  # hold NAME: a keep-awake run that lasts until $tmp/end-NAME exists; its pid in $held
+  rm -f "$tmp/on-$1" "$tmp/end-$1"
+  $R keep-awake sh -c "touch '$tmp/on-$1'; n=0; while [ ! -e '$tmp/end-$1' ] && [ \$n -lt 200 ]; do sleep 0.1; n=\$((n+1)); done" & held=$!
+  for _ in $(seq 1 50); do [[ -e $tmp/on-$1 ]] && break; sleep 0.1; done
+}
+end() { touch "$tmp/end-$1"; wait "$2" || true; }
+hold a; a=$held; hold b; b=$held
+end a "$a"; check "keep-awake: the first of two runs to end leaves the file to the second" test -e "$state"
+end b "$b"; check "keep-awake: the second run removes the file when it ends last" test ! -e "$state"
+hold a; a=$held; hold b; b=$held
+end b "$b"; check "keep-awake: the second run ending first leaves the file to the first" test -e "$state"
+end a "$a"; check "keep-awake: the first run removes the file when it ends last" test ! -e "$state"
+hold a; a=$held; hold b; b=$held
+kill -TERM "$a"; wait "$a" 2>/dev/null || true
+check "keep-awake: a run ended by TERM leaves the file to the other" test -e "$state"
+end b "$b"; check "keep-awake: the file goes after the run that is left" test ! -e "$state"
+touch "$state"
+hold a; a=$held; hold b; b=$held
+end a "$a"; end b "$b"
+check "keep-awake: two runs leave a file that was already there" test -e "$state"
+rm -f "$state"
+hold a; a=$held; rm -f "$state"; touch "$state"
+end a "$a"; check "keep-awake leaves a file the user set again during the run" test -e "$state"
+rm -f "$state"
+hold k1; a=$held; hold b; b=$held
+kill -KILL "$a"; wait "$a" 2>/dev/null || true; touch "$tmp/end-k1"
+check "keep-awake: SIGKILL of one run leaves the file to the other" test -e "$state"
+end b "$b"; check "keep-awake: a run killed with SIGKILL holds no lock" test ! -e "$state"
+hold k2; a=$held; kill -KILL "$a"; wait "$a" 2>/dev/null || true; touch "$tmp/end-k2"
+$R keep-awake true
+check "keep-awake removes the file a run killed with SIGKILL left" test ! -e "$state"
+hold k3; a=$held; kill -KILL "$a"; wait "$a" 2>/dev/null || true; touch "$tmp/end-k3"
+rm -f "$state"; touch "$state"
+$R keep-awake true
+check "keep-awake leaves a file the user set after a SIGKILL" test -e "$state"
+rm -f "$state"
+$R keep-awake sh -c "sleep 30 >/dev/null 2>&1 & echo \$! > '$tmp/left'"
+check "keep-awake removes the file when the command leaves a process behind" \
+  bash -c "kill -0 \$(cat '$tmp/left') && [[ ! -e '$state' ]]"
+kill "$(cat "$tmp/left")" 2>/dev/null || true
+rc=0; err=$(XDG_RUNTIME_DIR=$tmp/no-such-dir $R keep-awake touch "$tmp/ran" 2>&1) || rc=$?
+check "keep-awake without a runtime directory says so and starts nothing" \
+  bash -c "[[ $rc == 1 && '$err' == *'no runtime directory'* && ! -e '$tmp/ran' && ! -e '$state' ]]"
+
 # --- smaller things the review found
 touch "$FAKE_STATE/hypr-broken"
 check "pos fails when Hyprland cannot be asked" bash -c '! omamobile-remote pos >/dev/null 2>&1'

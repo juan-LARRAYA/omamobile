@@ -142,7 +142,7 @@ a `device.conf`, and `omamobile-device-spes`.
   USB networking and SSH (`172.16.42.1`), and the battery fuel gauge all worked.
 - **GPU:** Adreno 610 renders with freedreno. Arch's `mesa` 26.3.1 and `vulkan-freedreno` are needed
   for now: Omamobile's `mesa` package doesn't build freedreno yet
-  ([#1140](https://github.com/derekross/omamobile/pull/1140) proposes adding it).
+  ([#1140](https://github.com/omamobile/omamobile/pull/1140) proposes adding it).
 - **Wi-Fi and DSPs:** the modem, ADSP and CDSP stay offline until the SPESN firmware is in place and
   `rmtfs` (read-only EFS) and `tqftpserv` run. Then `wlan0` (`ath10k`) and `rmnet` come up. The
   modem's EFS partitions were backed up first, with checksums checked against the partitions.

@@ -16,6 +16,13 @@ function parseJson(text) {
   }
 }
 
+// What the status command printed, as the status view() takes. An answer
+// that can't be read is not "no modem software": only the command says that.
+function statusFrom(text) {
+  var s = parseJson(text)
+  return s && typeof s.installed === "boolean" ? s : { unreadable: true }
+}
+
 function dataArgv(on) { return ["omamobile-mobile-network", "data", on ? "on" : "off"] }
 function roamingArgv(on) { return ["omamobile-mobile-network", "roaming", on ? "on" : "off"] }
 function apnArgv(value) { return ["omamobile-mobile-network", "apn", value] }
@@ -69,6 +76,8 @@ var SOURCES = {
 // the rows. s: omamobile-mobile-network status (or null while it loads).
 function view(s) {
   if (!s) return { state: "loading", title: "Mobile network", body: "Reading the modem..." }
+  if (s.unreadable)
+    return { state: "error", title: "Mobile network", body: "Could not read the modem's status." }
   if (!s.installed)
     return { state: "none", title: "No modem", body: "This phone's modem software isn't installed." }
   var modem = modemSwitch(s.modem)
@@ -156,7 +165,7 @@ function apnSavedText(value, attach) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { STATUS_ARGV: STATUS_ARGV, REBOOT_ARGV: REBOOT_ARGV, parseJson: parseJson,
+  module.exports = { STATUS_ARGV: STATUS_ARGV, REBOOT_ARGV: REBOOT_ARGV, parseJson: parseJson, statusFrom: statusFrom,
                      dataArgv: dataArgv, roamingArgv: roamingArgv, apnArgv: apnArgv, attachArgv: attachArgv, apnValue: apnValue,
                      modemArgv: modemArgv, modemSwitch: modemSwitch,
                      attachText: attachText,

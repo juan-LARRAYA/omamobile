@@ -62,6 +62,11 @@ ln -sfn ../omamobile-sleepd.service "$destination/usr/lib/systemd/user/graphical
 # every user's graphical session.
 install -Dm644 systemd/user/omamobile-doubletap.service "$destination/usr/lib/systemd/user/omamobile-doubletap.service"
 ln -sfn ../omamobile-doubletap.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-doubletap.service"
+# Long press for the context menu in Chromium-family browsers, for every
+# user's graphical session; it runs only once the owner turns it on in
+# Settings > Accessibility (its toggle file).
+install -Dm644 systemd/user/omamobile-longpress-menu.service "$destination/usr/lib/systemd/user/omamobile-longpress-menu.service"
+ln -sfn ../omamobile-longpress-menu.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-longpress-menu.service"
 # The lock screen's weather, at login and every 30 minutes, for every user's
 # graphical session; it fetches nothing until a place is set.
 install -Dm644 systemd/user/omamobile-weather.service "$destination/usr/lib/systemd/user/omamobile-weather.service"

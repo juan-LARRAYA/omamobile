@@ -97,7 +97,7 @@ ROOT=$PWD
 # The release key's primary (docs/RELEASES.md §10): what every release
 # signature must come from. tools/install-phone matches the same fingerprint.
 RELEASE_KEY=20567593566EEEE2DD8864608632C8075EB94673
-KERNEL_REMOTE=${PUBLISH_KERNEL_REMOTE:-https://github.com/derekross/linux-omamobile.git}
+KERNEL_REMOTE=${PUBLISH_KERNEL_REMOTE:-https://github.com/omamobile/linux-omamobile.git}
 if [[ -z ${KERNEL_BASE:-} ]]; then
   KERNEL_BASE=$HOME/omamobile-kernel
   [[ -d $KERNEL_BASE || ! -d $HOME/android/mainline ]] || KERNEL_BASE=$HOME/android/mainline
@@ -1165,7 +1165,7 @@ Packages: [omamobile] stable index $(get repo_index)
 Root image: $(basename "$(get rootfs)")" "$head"
   fi
   derek "git push origin $tag" \
-        "gh release create $tag -R derekross/omamobile --title 'Omamobile $version (developer preview)' --notes-file $notes"
+        "gh release create $tag -R omamobile/omamobile --title 'Omamobile $version (developer preview)' --notes-file $notes"
   put tag_done "$tag on ${head:0:12} (local; push it)"
 }
 

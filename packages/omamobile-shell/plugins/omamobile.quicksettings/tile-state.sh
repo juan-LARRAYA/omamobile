@@ -15,11 +15,13 @@
 #   nightlight    on while hyprsunset runs warmer than identity
 #   stayawake     on while Omarchy's stay-awake indicator exists
 #   record        on while omamobile-screenrecord (wf-recorder) records
-#   data          on while omamobile-sit-data.service is active; none
-#                 without omamobile-sitd running
+#   data          on while omamobile-sit-data.service is active or being
+#                 started again; none without omamobile-sitd running
 #   data_status   the operator's name (never a bare network code) and the
-#                 technology when registered, else "No signal"; with no
-#                 modem, the one line omamobile-modem-start left in
+#                 technology when registered, else "No signal"; with data
+#                 on, "No APN" or "Connecting" while no connection is up,
+#                 and "Roaming, paused" when roaming with data roaming off;
+#                 with no modem, the one line omamobile-modem-start left in
 #                 /run/omamobile/modem-refused when it refused to start
 #                 the modem this boot (a stale marker from a hang, a phone
 #                 not yet provisioned), so the tile can say why
@@ -164,8 +166,16 @@ cat "$tmp/hotspot" "$tmp/powerprofile" "$tmp/theme_mode" "$tmp/nightlight" "$tmp
 # to the numeric network code, which reads as noise, so a bare code is left
 # out and the technology stands alone.
 state=${OMAMOBILE_SIT_STATE:-/run/omamobile-sit/state.json}
+sit_config=${OMAMOBILE_SIT_CONFIG:-/etc/omamobile/modem-sit.conf}
 if have omamobile-sit && [ -r "$state" ] && have python3; then
-  if systemctl is-active --quiet omamobile-sit-data.service 2>/dev/null; then echo "data=on"; else echo "data=off"; fi
+  # With no bearer the service ends and systemd starts it again 10 s later
+  # ("activating"): mobile data is still switched on then.
+  unit=$(t systemctl is-active omamobile-sit-data.service)
+  case $unit in
+    active | activating) data=on ;;
+    *) data=off ;;
+  esac
+  echo "data=$data"
   python3 -I -c '
 import json, sys
 try:
@@ -183,12 +193,35 @@ try:
 except (TypeError, ValueError):
     signal = 0
 print("data_signal=%d" % signal)
+def roaming_allowed(path):
+    # As omamobile-sit-data reads it: on unless the file says no.
+    import configparser
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(path)
+        return parser.getboolean("data", "roaming", fallback=True)
+    except (OSError, ValueError, configparser.Error):
+        return True
+# Switched on is not connected: sitd says whether it holds an internet
+# bearer, and a service being started again has no link, whatever sitd says.
+unit = sys.argv[2]
+if unit in ("active", "activating"):
+    if m.get("data_available", True) is False:
+        print("data_status=No APN")
+        sys.exit(0)
+    # The bearer can be up here: the service only leaves out its route.
+    if m.get("registration") == "roaming" and not roaming_allowed(sys.argv[3]):
+        print("data_status=Roaming, paused")
+        sys.exit(0)
+    if unit == "activating" or m.get("data", True) is False:
+        print("data_status=Connecting")
+        sys.exit(0)
 name = str(m.get("operator_name", m.get("operator")) or "").strip()
 if name.replace(" ", "").isdigit():
     name = ""
 words = [w for w in (name, str(m.get("tech") or "").strip()) if w]
 print("data_status=" + " ".join(words))
-' "$state"
+' "$state" "$unit" "$sit_config"
 else
   echo "data=none"
   refused=${OMAMOBILE_MODEM_REFUSED:-/run/omamobile/modem-refused}

@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # The pinned source of the install link's daemon (source.conf): GitHub's
-# archive of that commit of derekross/omamobile-installer, checked against
+# archive of that commit of omamobile/omamobile-installer, checked against
 # its SHA-256, unpacked into src-cache/ (gitignored) with patches/ applied,
 # as makepkg's prepare() does. For test/all, which runs the source's gadget
 # test and, where cargo is, the daemon itself; makepkg fetches on its own.
@@ -37,7 +37,7 @@ if [[ ! -f $archive ]]; then
   ((offline == 0)) || { echo "fetch-source: no $archive (offline)" >&2; exit 1; }
   command -v curl >/dev/null || { echo "fetch-source: no curl" >&2; exit 1; }
   curl -fsSL --retry 2 --max-time 120 -o "$archive.part" \
-    "https://github.com/derekross/omamobile-installer/archive/$commit.tar.gz" ||
+    "https://github.com/omamobile/omamobile-installer/archive/$commit.tar.gz" ||
     { rm -f "$archive.part"; echo "fetch-source: the archive of $commit could not be fetched" >&2; exit 1; }
   mv "$archive.part" "$archive"
 fi

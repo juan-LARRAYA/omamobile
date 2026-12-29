@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Audio plan (panther / gs201): the Pixel 7 Pro's sound stack on the Pixel 7
 
-Status (2026-11-27): **P1-P5 passed on a Pixel 7; on by default.** The
+Status (2026-12-20): **P1-P5 passed on a Pixel 7; on by default. P6, the
+earpiece (C9k), passed on a second Pixel 7, a VoLTE call included.** The
 amplifier nodes are in gs201-panther, disabled (linux-omarchy-mobile, "add the
 speaker amplifiers"); the overlays `audio-amps-test`, `aoc-core-test` and
 `aoc-sound-test` in [`overlays/`](overlays) turn them and the AoC on, and
@@ -78,6 +79,8 @@ amplifiers, same microphone list.
    (`V/etc/init/hw/init.pantah.rc:32-33`). Effect: `omamobile-speaker-protection
    start` stops at its calibration check and leaves both amplifiers muted (its
    design: never unprotected). Microphones do not need it (stage P4).
+   A second Pixel 7 does have it: there `omamobile-speaker-protection` reads
+   both records from persist and runs on them ([NOTES](NOTES.md#2026-12-20-aoc-speakers-microphones-sensors-and-auto-sleep-on-a-second-pixel-7)).
 
 Not checked: whether the Pixel 7's speakers and tunings behave like the 7 Pro's
 at the same levels (different phone body and speaker modules; only the stock
@@ -152,6 +155,37 @@ limits in `device/cheetah/AUDIO-PLAN.md` section 4 apply (analog at most 10,
 digital at most 657 for a first sound, 1 kHz bursts, never above 30 s, the
 owner present). **High volume or bass without protection can damage the
 speakers.**
+
+### P6 the earpiece (AOC-PLAN C9k, on a second Pixel 7)
+
+Passed on 2026-12-20, on a second Pixel 7 whose speakers run on their own
+factory calibration (`speaker.cal` in persist, unlike the phone above),
+omamobile-audio 0.5.22 with `EAR_SYSTEMS` widened to `panther` by a bind
+mount for the run only, kernel `7.3.0-rc6-omamobile-push1-ge0de8cfadd48`
+(a local build: `omamobile` plus open pull requests). C9k's steps as the
+Pixel 7 Pro ran them, with the owner holding the phone:
+
+- **E0:** stage media, Top and Bottom 737/10 through their DSPs, DRE on,
+  boost converter off; the "Voice Call: Earpiece" profile offered; the
+  polkit rule in place.
+- **E2, E3:** `earpiece on` set Top to ASP at 657/6 and Bottom to digital 0,
+  and the watchdog answered earpiece mode; `off` put every value back.
+- **E4:** the Voice Call profile ran `omamobile-earpiece@on` itself (polkit
+  let the user's PipeWire), only the Earpiece sink left, the speaker filter
+  linked to nothing.
+- **E5:** a 1 kHz tone at -30 dBFS for 1.5 s at 100 %: faint and from the
+  top at arm's length, clear and quiet at the ear; the bottom silent.
+- **E6:** speech (about 10 s, peaks at -6 dBFS) at the ear: clear and quiet
+  at 60 %, clear and comfortable at 100 %.
+- **E7, E8:** back to HiFi, every value as E0 and the filter in front of the
+  speaker sink again; a restart in earpiece mode came back in speaker mode.
+- **E9 (a call):** a VoLTE call on Telcel (Mexico) to another phone:
+  `omamobile-sitd` turned earpiece mode on (Top 657/6 through ASP, Bottom
+  0), both sides heard each other clearly, no dropouts, no echo; after the
+  hangup the AoC's call routes came back and earpiece mode went off.
+
+No watchdog mute and no cs35l41 error in any step. So the Pixel 7 joins
+`EAR_SYSTEMS` (omamobile-audio 0.5.23).
 
 ## 4. Where it lives
 

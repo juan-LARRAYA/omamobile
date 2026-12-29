@@ -4,7 +4,7 @@ pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
 pkgdesc="Omamobile support for the Samsung Galaxy Tab A7 Lite Wi-Fi (SM-T220 / gta7litewifi): storage guard, USB networking, Wi-Fi/BT/CPU bring-up, sensors, charging and sleep hooks"
 arch=(aarch64)
-url="https://github.com/derekross/omamobile"
+url="https://github.com/omamobile/omamobile"
 license=(MIT)
 depends=('bluez-utils' bash systemd omamobile-keyring 'omamobile-sensors>=0.2.3' networkmanager iw iputils python-gobject)
 provides=(omamobile-device)

@@ -9,7 +9,7 @@ Path abbreviations:
 
 - `D1/` = Stock `CP4A.261105.040.D1` (`6.12.81-android16-6-gf5369e7496cb-ab16467452-4k`) RAM-rescue hardware measurements (`kodiak` Slot B, UFS `ro=1`)
 - `B1/` = Stock `CD1A.260905.001.B1` baseline (`device/kodiak/NOTES.md`)
-- `L/` = `linux-omamobile` draft PRs (`derekross/linux-omamobile` `#357`, `#363`, `#364`, `#372`, `#392`, `#395`, `#397`, unmerged, pending human DCO) and local/fork staging (`malibu-tier5-peripherals`, `kodiak-malibu-dts-c97`)
+- `L/` = `linux-omamobile` draft PRs (`omamobile/linux-omamobile` `#357`, `#363`, `#364`, `#372`, `#392`, `#395`, `#397`, unmerged, pending human DCO) and local/fork staging (`malibu-tier5-peripherals`, `kodiak-malibu-dts-c97`)
 
 ---
 
@@ -30,7 +30,7 @@ Path abbreviations:
 | What | Value | Source |
 | --- | --- | --- |
 | Thermal zones (`19` total) | `13/19` active and valid (hottest `DSU` `29000..30000` mC, `CME` `28000` mC; thermistors `7622..9934` mC; `0` faults); `6/19` unpowered subsystem zones (`GPU`, `TPU`, `AUR`, `ISPFE`, `ISPBE`, `AOSS`) return `-ENODATA` | `D1/live sysfs` (`/sys/class/thermal/thermal_zone*/{type,temp}`) [V] |
-| Watchdogs (`google_wdt`) | `watchdog0` (`200c4000.watchdog_cl0`) and `watchdog1` (`200c5000.watchdog_cl1`); expose `dev`, `device`, `power`, `subsystem`, `uevent` (no `identity`/`state`/`timeout`/`bootstatus`/`nowayout` sysfs attributes); mainline driver `google-malibu-wdt.c` in [`derekross/linux-omamobile#392`](https://github.com/derekross/linux-omamobile/pull/392) (draft) | `D1/live sysfs` (`/sys/class/watchdog/watchdog*`), `B1/NOTES.md`, `derekross/linux-omamobile#392` [V] |
+| Watchdogs (`google_wdt`) | `watchdog0` (`200c4000.watchdog_cl0`) and `watchdog1` (`200c5000.watchdog_cl1`); expose `dev`, `device`, `power`, `subsystem`, `uevent` (no `identity`/`state`/`timeout`/`bootstatus`/`nowayout` sysfs attributes); mainline driver `google-malibu-wdt.c` in [`omamobile/linux-omamobile#392`](https://github.com/omamobile/linux-omamobile/pull/392) (draft) | `D1/live sysfs` (`/sys/class/watchdog/watchdog*`), `B1/NOTES.md`, `omamobile/linux-omamobile#392` [V] |
 | `pstore` / `ramoops` | Present, `0` crash files in `/sys/fs/pstore/` | `D1/live pstore` (`/sys/fs/pstore/`) [V] |
 
 ### 1.3 PMICs, SPMI, USB-C, battery, and sleep state (`D1/live sysfs`, `L/`)
@@ -61,9 +61,9 @@ Path abbreviations:
 
 | Branch / PR | Subject | Scope |
 | --- | --- | --- |
-| [`derekross/linux-omamobile#397`](https://github.com/derekross/linux-omamobile/pull/397) (`kodiak-malibu-cpm`, draft) | `clk: google: add Malibu CPM I/O clock, reset, genpd, regulator, and IRQ controller` | CPM power domains, clocks, and 64-line IRQ controller (`s2idle` wakeup) |
-| [`derekross/linux-omamobile#392`](https://github.com/derekross/linux-omamobile/pull/392) (`kodiak-malibu-wdt-s2idle`, draft) | `watchdog: google-malibu-wdt: add Malibu boot watchdog driver with 105 s s2idle reload` | `200c4000` / `200c5000` WDT driver and `105 s` `s2idle` reload |
-| [`derekross/linux-omamobile#357`](https://github.com/derekross/linux-omamobile/pull/357), [`#363`](https://github.com/derekross/linux-omamobile/pull/363), [`#364`](https://github.com/derekross/linux-omamobile/pull/364), [`#372`](https://github.com/derekross/linux-omamobile/pull/372), [`#395`](https://github.com/derekross/linux-omamobile/pull/395) (drafts) | MAX77779 SPMI, DA9188 RTC, reboot-mode, CPM thermal, and DWC3 PM | `max77779*` SPMI drivers, `da9188-rtc`, `max77779sp-reboot-mode`, `malibu-cpm-thermal`, `dwc3-google-malibu` PM |
+| [`omamobile/linux-omamobile#397`](https://github.com/omamobile/linux-omamobile/pull/397) (`kodiak-malibu-cpm`, draft) | `clk: google: add Malibu CPM I/O clock, reset, genpd, regulator, and IRQ controller` | CPM power domains, clocks, and 64-line IRQ controller (`s2idle` wakeup) |
+| [`omamobile/linux-omamobile#392`](https://github.com/omamobile/linux-omamobile/pull/392) (`kodiak-malibu-wdt-s2idle`, draft) | `watchdog: google-malibu-wdt: add Malibu boot watchdog driver with 105 s s2idle reload` | `200c4000` / `200c5000` WDT driver and `105 s` `s2idle` reload |
+| [`omamobile/linux-omamobile#357`](https://github.com/omamobile/linux-omamobile/pull/357), [`#363`](https://github.com/omamobile/linux-omamobile/pull/363), [`#364`](https://github.com/omamobile/linux-omamobile/pull/364), [`#372`](https://github.com/omamobile/linux-omamobile/pull/372), [`#395`](https://github.com/omamobile/linux-omamobile/pull/395) (drafts) | MAX77779 SPMI, DA9188 RTC, reboot-mode, CPM thermal, and DWC3 PM | `max77779*` SPMI drivers, `da9188-rtc`, `max77779sp-reboot-mode`, `malibu-cpm-thermal`, `dwc3-google-malibu` PM |
 | `malibu-tier5-peripherals` / `kodiak-malibu-dts-c97` (local/fork staging) | `dt-bindings: peripherals: add Malibu Tier 5 ...`; disabled SoC/board DTS nodes | Reconciled `maxim,max77779-{pmic,charger,fg}-spmi` bindings + disabled `pmic@f`, `charger@3`, `fuel-gauge@6` in `malibu-kodiak.dts` |
 
 ---
@@ -144,9 +144,14 @@ Ask the human before any flash, reboot, or suspend run (`AGENTS.md` §1). Hardwa
 
 ## Mainline 7.3 hardware findings (2026-12-10)
 
-Evidence labels: `[V]` = measured on the phone, `[C]` = compiled or tested offline only, `[U]` = unknown or not yet measured. `M/` = mainline `7.3.0-rc6-omamobile-kodiak-slotb` (a `linux-omamobile` build) booted on Slot B only, RAM-backed rootfs, all UFS LUNs kept `ro=1`; Slot A, `userdata` and the calibration partitions were never written. Kernel patches behind these findings are in unmerged draft PRs on `derekross/linux-omamobile` (`#357`, `#363`, `#364`, `#372`, `#392`, `#397`, author sign-off pending).
+Evidence labels: `[V]` = measured on the phone, `[C]` = compiled or tested offline only, `[U]` = unknown or not yet measured. `M/` = mainline `7.3.0-rc6-omamobile-kodiak-slotb` (a `linux-omamobile` build) booted on Slot B only, RAM-backed rootfs, all UFS LUNs kept `ro=1`; Slot A, `userdata` and the calibration partitions were never written. Kernel patches behind these findings are in unmerged draft PRs on `omamobile/linux-omamobile` (`#357`, `#363`, `#364`, `#372`, `#392`, `#397`, author sign-off pending).
 
 - `[V]` **PMIC and battery (M/):** `spmi-google-malibu` and `max77779` (`#357`) expose `max77779-battery`, `max77779-charger` and `tcpm-source-psy` power supplies on mainline. A 45 s trace on USB 5 V read `capacity=87%`, `status=Full`, `voltage_now` about `4.334 V`, `current_now` between `-12.5` and `+14 mA`, battery `~27 C`, with `16` valid of `20` thermal zones (`4` unpowered subsystem zones return `-ENODATA`, `#372`). Because USB was connected, that is not a drain measurement; unplugged multi-hour battery drain is `[U]`.
 - `[V]` **RTC:** `da9188-rtc` (`#363`) is `rtc0`, reached through the CPM mailbox (`#397`); `wakealarm` works for `s2idle` wake (see [`SUSPEND-PLAN.md`](SUSPEND-PLAN.md)).
 - `[V]` **Watchdog:** `google-malibu-wdt` (`200c5000.watchdog`, `#392`) is `nowayout` with a `105 s` suspend reload (details in [`SUSPEND-PLAN.md`](SUSPEND-PLAN.md)); `max77779sp-reboot-mode` (`#364`) exposes `rsbm_raw` for bootloader recovery. `CONFIG_WATCHDOG_SYSFS` is off in the tested kernel, so the timeout files do not appear in sysfs.
 - `[U]` `cpufreq` and `devfreq` are absent on mainline (`0` policies, versus `3` policies and `15` devfreq clamps on stock), so the CPUs run at the boot frequency; battery life depends on that.
+
+### Mainline 7.3 follow-up (2026-12-15)
+
+- `[V]` **`upower`, thermals, and settled idle (M/):** under a normal desktop session on USB power, `upower` reported `tcpm-source-psy` and `max77779-charger` online (`battery`: `fully-charged`, `86%`, `4.332 V`, `24.4 C`, `charge_control_end_threshold=100`), `16` active / `4` `-ENODATA` thermal zones, and settled `DPMS=On` idle at `1.09%` CPU (`46/4236` jiffies).
+- `[U]` Unplugged multi-hour battery drain and mainline `cpufreq`/`devfreq` remain `[U]`.

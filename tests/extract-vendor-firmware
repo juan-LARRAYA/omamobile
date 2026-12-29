@@ -119,25 +119,47 @@ make_vendor() {
   fi
   if [[ $dev == akita ]]; then
     # The chip revision's four Wi-Fi files, beside a region NVRAM the tool
-    # must not take, and the Bluetooth patch
+    # must not take, the Bluetooth patch, and the haptics files beside a
+    # calibration coefficient file the tool must not take
     printf 'fictional 4383a3-roml Version=20.0.1 (%s)\n' "$g" > "$v/firmware/fw_bcmdhd.bin_4383_a3"
     printf 'NVRAMRev=%s\n' "$g" > "$v/firmware/bcmdhd.cal_4383_a3"
     printf 'NVRAMRev=region-%s\n' "$g" > "$v/firmware/bcmdhd.cal_MMW"
     echo "clm $g" > "$v/firmware/bcmdhd_clm.blob_4383_a3"
     echo "txcap $g" > "$v/firmware/bcmdhd_txcap.blob_4383_a3"
     echo "fictional BCM4383A3 REL M24 AK3_COB_ePA $g" > "$v/firmware/brcm/BCM.hcd"
+    halo "FIRMWARE_CS40L26 BUZZ_EFFECTS2_BUZZ_LEVEL $g" > "$v/firmware/cs40l26.wmfw"
+    halo "calib $g" > "$v/firmware/cs40l26-calib.wmfw"
+    for f in cs40l26.bin cs40l26-svc.bin cs40l26-dvl.bin cs40l26-calib.bin; do echo "WMDR $f $g" > "$v/firmware/$f"; done
     echo "{\"accel\": \"$g\"}" > "$v/etc/sensors/registry/fictional_accel.json"
     return
   fi
   if [[ $dev == lynx ]]; then
-    # The haptics files, beside a Qualcomm Wi-Fi file, an AoC image and a
-    # sensor registry the tool must not take
+    # The haptics, Wi-Fi and sensor files, beside the mmWave model's board
+    # data and a modem Wi-Fi file the tool must not take
+    printf '\177ELF QC_IMAGE_VERSION_STRING=WLAN.HSP.2.0-%s\n' "$g" > "$v/firmware/amss20.bin"
+    printf '\177ELF m3 %s\n' "$g" > "$v/firmware/m3.bin"
+    echo "regdb $g" > "$v/firmware/regdb.bin"
+    printf '\177ELF board %s\n' "$g" > "$v/firmware/bdwlan.elf"
+    printf '\177ELF mmwave %s\n' "$g" > "$v/firmware/bdwlan.elf_MMW"
     halo "FIRMWARE_CS40L26 BUZZ_EFFECTS2_BUZZ_LEVEL $g" > "$v/firmware/cs40l26.wmfw"
     halo "calib $g" > "$v/firmware/cs40l26-calib.wmfw"
     for f in cs40l26.bin cs40l26-svc.bin cs40l26-dvl.bin; do echo "WMDR $f $g" > "$v/firmware/$f"; done
     echo "unused wlan $g" > "$v/firmware/wlanmdsp.mbn"
     echo "aoc $g" > "$v/firmware/aoc.bin"
     echo "{\"accel\": \"$g\"}" > "$v/etc/sensors/registry/fictional_accel.json"
+    return
+  fi
+  if [[ $dev == komodo ]]; then
+    halo "FIRMWARE_CS40L26 BUZZ_EFFECTS2_BUZZ_LEVEL $g" > "$v/firmware/cs40l26.wmfw"
+    echo "WMDR unused $g" > "$v/firmware/cs40l26.bin"
+    echo "fictional 4390b1-roml Version=1.0 ($g)" > "$v/firmware/fw_bcmdhd.bin_4390_b1"
+    printf 'NVRAMRev=%s\n# G6BB 4390B1\n' "$g" > "$v/firmware/bcmdhd.cal_USI_G6BB_6327_V27"
+    echo "clm $g" > "$v/firmware/bcmdhd_clm.blob_4390_b1"
+    echo "txcap $g" > "$v/firmware/bcmdhd_txcap.blob_4390_b1"
+    echo "BCM4390B1 G6BB_V27_KM4 $g" > "$v/firmware/brcm/BCM_200.hcd"
+    echo "fictional 4390a0-roml" > "$v/firmware/fw_bcmdhd.bin"
+    echo "NVRAMRev=generic" > "$v/firmware/bcmdhd.cal_4390_b1"
+    echo "G6BB_V25_KM4" > "$v/firmware/brcm/BCM.hcd"
     return
   fi
   if [[ $dev == kodiak ]]; then
@@ -189,6 +211,7 @@ make_vendor "$t/v2" cheetah gen2
 make_vendor "$t/husky" husky gen3
 make_vendor "$t/akita" akita gen5
 make_vendor "$t/kodiak" kodiak gen6
+make_vendor "$t/komodo" komodo gen8
 make_vendor "$t/lynx" lynx gen7
 make_vendor "$t/panther" panther gen4
 
@@ -580,9 +603,10 @@ o=$t/akita-reuse n=$failed
 seed "$o"
 if run "$t/akita" "$t/ext4.img" -d akita -o "$o"; then
   [[ ! -e $o/usr/share/omamobile/sensors ]] || fail "akita: no sensor registry (no AoC driver yet)"
-  [[ $(listed "$o" | tr '\n' ' ') == "brcm/BCM.google,zuma-akita.hcd brcm/brcmfmac4383-pcie.google,zuma-akita.bin brcm/brcmfmac4383-pcie.google,zuma-akita.clm_blob brcm/brcmfmac4383-pcie.google,zuma-akita.txcap_blob brcm/brcmfmac4383-pcie.google,zuma-akita.txt " ]] ||
-    fail "akita: the checksum list names akita's four Wi-Fi files and its Bluetooth patch only"
-  [[ $(find "$o/$FW" -type f | wc -l) == 5 ]] || fail "akita: no cheetah firmware stays"
+  [[ $(listed "$o" | tr '\n' ' ') == "brcm/BCM.google,zuma-akita.hcd brcm/brcmfmac4383-pcie.google,zuma-akita.bin brcm/brcmfmac4383-pcie.google,zuma-akita.clm_blob brcm/brcmfmac4383-pcie.google,zuma-akita.txcap_blob brcm/brcmfmac4383-pcie.google,zuma-akita.txt cs40l26-calib.wmfw cs40l26-dvl.bin cs40l26-svc.bin cs40l26.bin cs40l26.wmfw " ]] ||
+    fail "akita: the checksum list names akita's four Wi-Fi files, its Bluetooth patch and the five haptics files only"
+  [[ $(find "$o/$FW" -type f | wc -l) == 10 ]] || fail "akita: no cheetah firmware stays"
+  [[ ! -e $o/$FW/cs40l26-calib.bin ]] || fail "akita: stock's cs40l26-calib.bin is not copied"
   [[ $(cat "$o/$FW/brcm/brcmfmac4383-pcie.google,zuma-akita.txt") == "NVRAMRev=gen5" ]] ||
     fail "akita: the NVRAM is the chip revision's, not a region's"
   grep -qF 'Bluetooth patch: BCM4383A3 REL M24 AK3_COB_ePA gen5' "$t/log" || fail "akita: the Bluetooth patch's release is reported"
@@ -620,20 +644,103 @@ else
   cat "$t/log"; fail "kodiak: a run over a cheetah generation succeeds"
 fi
 
+# Komodo: only the explicitly selected G6BB V27 set, then reuse that
+# output without a radio selection. No files from either previous run.
+o=$t/komodo-reuse n=$failed
+seed "$o"
+k=$t/komodo/firmware
+radio=(-d komodo -r G6BB_V27_KM4)
+if run "$t/komodo" "$t/erofs.img" "${radio[@]}" -o "$o"; then
+  base=brcm/brcmfmac4390b1-pcie.google,zumapro-komodo
+  [[ ! -e $o/usr/share/omamobile/sensors && $(find "$o/$FW" -type f | wc -l) == 6 ]] ||
+    fail "komodo: exactly six files and no sensor registry"
+  [[ $(listed "$o" | tr '\n' ' ') == "brcm/BCM.google,zumapro-komodo.hcd $base.bin $base.clm_blob $base.txcap_blob $base.txt cs40l26.wmfw " ]] ||
+    fail "komodo: the checksum list names exactly the mapped files"
+  (cd "$o/$FW" && sha256sum --quiet -c "$o/vendor-firmware.sha256") || fail "komodo: checksums"
+  cmp "$k/brcm/BCM_200.hcd" "$o/$FW/brcm/BCM.google,zumapro-komodo.hcd" &&
+    cmp "$k/bcmdhd.cal_USI_G6BB_6327_V27" "$o/$FW/$base.txt" &&
+    cmp "$k/fw_bcmdhd.bin_4390_b1" "$o/$FW/$base.bin" &&
+    cmp "$k/bcmdhd_clm.blob_4390_b1" "$o/$FW/$base.clm_blob" &&
+    cmp "$k/bcmdhd_txcap.blob_4390_b1" "$o/$FW/$base.txcap_blob" ||
+      fail "komodo: B1 radio files, no generic alternatives"
+  pass_since "$n" "komodo: G6BB V27 radio files alongside the haptics firmware"
+else
+  cat "$t/log"; fail "komodo: B1 selection"
+fi
+n=$failed
+if run "$t/komodo" "$t/ext4.img" -d komodo -o "$o"; then
+  [[ $(listed "$o") == cs40l26.wmfw && $(find "$o/$FW" -type f | wc -l) == 1 ]] &&
+    cmp "$k/cs40l26.wmfw" "$o/$FW/cs40l26.wmfw" || fail "komodo: only the haptics firmware"
+  grep -qF "Haptics firmware: cs40l26.wmfw" "$t/log" || fail "komodo: report haptics"
+  pass_since "$n" "komodo: reusing the radio output without -r leaves only the haptics firmware"
+else
+  cat "$t/log"; fail "komodo: haptics only"
+fi
+refuses "komodo: wrong board" "not komodo" "$t/kodiak" "$t/ext4.img" "${radio[@]}"
+refuses "komodo: unverified radio" "unsupported Komodo radio" "$t/komodo" "$t/ext4.img" -d komodo -r G6BB_V25_KM4
+refuses "komodo: radio selection elsewhere" "-r is for komodo only" "$t/kodiak" "$t/ext4.img" -d kodiak -r G6BB_V27_KM4
+cp -r "$t/komodo" "$t/bad-komodo"
+bad=$t/bad-komodo/firmware
+echo "BCM4390B1 G6BB_V25_KM4" > "$bad/brcm/BCM_200.hcd"
+refuses "komodo: wrong Bluetooth module" "G6BB_V27_KM4" "$t/bad-komodo" "$t/ext4.img" "${radio[@]}"
+cp "$k/brcm/BCM_200.hcd" "$bad/brcm/"
+cp "$k/bcmdhd.cal_4390_b1" "$bad/bcmdhd.cal_USI_G6BB_6327_V27"
+refuses "komodo: generic NVRAM" "G6BB" "$t/bad-komodo" "$t/ext4.img" "${radio[@]}"
+cp "$k/bcmdhd.cal_USI_G6BB_6327_V27" "$bad/"
+cp "$k/fw_bcmdhd.bin" "$bad/fw_bcmdhd.bin_4390_b1"
+refuses "komodo: A0 under a B1 name" "not a 4390b1" "$t/bad-komodo" "$t/ext4.img" "${radio[@]}"
+rm "$bad/fw_bcmdhd.bin_4390_b1"
+refuses "komodo: missing B1 firmware" "fw_bcmdhd.bin_4390_b1" "$t/bad-komodo" "$t/ext4.img" "${radio[@]}"
+echo "WMDR coefficients" > "$bad/cs40l26.wmfw"
+refuses "komodo: wrong DSP format" "not a Halo Core" "$t/bad-komodo" "$t/ext4.img" -d komodo
+halo FIRMWARE_CS40L26 > "$bad/cs40l26.wmfw"
+refuses "komodo: no buzz generator" "no buzz generator" "$t/bad-komodo" "$t/ext4.img" -d komodo
+
 o=$t/lynx-reuse n=$failed
 seed "$o"
 if run "$t/lynx" "$t/ext4.img" -d lynx -o "$o"; then
-  [[ ! -e $o/usr/share/omamobile/sensors ]] || fail "lynx: no sensor registry (no AoC driver yet)"
-  [[ $(listed "$o" | tr '\n' ' ') == "cs40l26-calib.wmfw cs40l26-dvl.bin cs40l26-svc.bin cs40l26.bin cs40l26.wmfw " ]] ||
-    fail "lynx: the checksum list names the five haptics files only"
-  [[ $(find "$o/$FW" -type f | wc -l) == 5 ]] || fail "lynx: no cheetah firmware stays"
+  [[ $(ls "$o/$REG") == fictional_accel.json ]] && cmp -s "$t/lynx/etc/sensors/registry/fictional_accel.json" "$o/$REG/fictional_accel.json" ||
+    fail "lynx: its own sensor registry replaces cheetah's"
+  w=ath11k/WCN6855/hw2.1
+  [[ $(listed "$o" | tr '\n' ' ') == "aoc.bin $w/amss.bin $w/board-2.bin $w/m3.bin $w/regdb.bin cs40l26-calib.wmfw cs40l26-dvl.bin cs40l26-svc.bin cs40l26.bin cs40l26.wmfw " ]] ||
+    fail "lynx: the checksum list names the five haptics files, aoc.bin and the four Wi-Fi files only"
+  [[ $(find "$o/$FW" -type f | wc -l) == 10 ]] || fail "lynx: no cheetah firmware stays"
+  for f in amss20.bin:amss.bin m3.bin:m3.bin regdb.bin:regdb.bin; do
+    cmp -s "$t/lynx/firmware/${f%:*}" "$o/$FW/$w/${f#*:}" || fail "lynx: ${f#*:} is stock's ${f%:*}"
+  done
+  # Read board-2.bin as ath11k does: the board under this name, byte for byte
+  python3 -I - "$o/$FW/$w/board-2.bin" "$t/lynx/firmware/bdwlan.elf" <<'PY' || fail "lynx: ath11k finds stock's board data in board-2.bin"
+import struct, sys
+data, want = (open(p, "rb").read() for p in sys.argv[1:])
+magic = b"QCA-ATH11K-BOARD\0"
+def elements(buf):
+    while buf:
+        ident, size = struct.unpack_from("<II", buf)
+        yield ident, buf[8:8 + size]
+        assert len(buf) >= 8 + (size + 3 & ~3)
+        buf = buf[8 + (size + 3 & ~3):]
+assert data.startswith(magic)
+(ident, board), = elements(data[len(magic) + 3 & ~3:])
+assert ident == 0
+assert list(elements(board)) == [
+    (0, b"bus=pci,vendor=17cb,device=1103,subsystem-vendor=17cb,subsystem-device=0108,"
+        b"qmi-chip-id=2,qmi-board-id=255,variant=google,gs201-lynx"), (1, want)]
+PY
   (cd "$o/$FW" && sha256sum --quiet -c "$o/vendor-firmware.sha256") || fail "lynx: the checksums match"
   grep -qF 'Haptics firmware: cs40l26.wmfw' "$t/log" || fail "lynx: the haptics firmware is reported"
-  grep -qF 'Wi-Fi and Bluetooth: linux-firmware' "$t/log" || fail "lynx: no Broadcom Wi-Fi is expected"
-  pass_since "$n" "lynx: a run over a cheetah generation leaves only lynx's haptics files"
+  grep -qF 'Wi-Fi firmware: WLAN.HSP.2.0-gen7 (Qualcomm WCN6855)' "$t/log" || fail "lynx: the Wi-Fi firmware's version is reported"
+  pass_since "$n" "lynx: a run over a cheetah generation leaves only lynx's own files"
 else
   cat "$t/log"; fail "lynx: a run over a cheetah generation succeeds"
 fi
+
+cp -r "$t/lynx" "$t/bad-lynx"; bad=$t/bad-lynx/firmware
+echo "not an ELF" > "$bad/bdwlan.elf"
+refuses "lynx: board data that is not an ELF file" "the Wi-Fi file for board-2.bin is not an ELF file" "$t/bad-lynx" "$t/ext4.img" -d lynx
+cp "$t/lynx/firmware/bdwlan.elf" "$bad/"; printf '\177ELF modem' > "$bad/amss20.bin"
+refuses "lynx: another chip's firmware" "not a WCN6855 Wi-Fi firmware" "$t/bad-lynx" "$t/ext4.img" -d lynx
+rm "$bad/amss20.bin"
+refuses "lynx: no Wi-Fi firmware" "/vendor/firmware/amss20.bin is missing" "$t/bad-lynx" "$t/ext4.img" -d lynx
 
 o=$t/lynx-wrong n=$failed
 if run "$t/panther" "$t/ext4.img" -d lynx -o "$o"; then

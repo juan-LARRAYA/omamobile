@@ -13,6 +13,7 @@ bash -n build || fail "build parses"
 bash -n install || fail "install parses"
 bash -n bin/omamobile-boot-success || fail "omamobile-boot-success parses"
 bash -n bin/omamobile-bt-addr || fail "omamobile-bt-addr parses"
+bash -n bin/omamobile-aoc-start || fail "omamobile-aoc-start parses"
 pass "scripts parse"
 
 ! bin/omamobile-bt-addr foo 2> /dev/null || fail "omamobile-bt-addr takes only hciN"
@@ -201,6 +202,30 @@ for absent in usr/bin/omamobile-wifi-start usr/bin/omamobile-charge-guard \
 done
 [[ -f $tmp/root/usr/lib/modprobe.d/omamobile-display.conf ]] \
   || fail "install stages the display modprobe file"
+grep -qx 'blacklist pcie_gs201_cp' "$tmp/root/usr/lib/modprobe.d/omamobile-modem.conf" \
+  || fail "the modem link driver is blacklisted, so only the runbook loads it"
+for m in cpif shm_ipc; do
+  grep -qx "blacklist $m" "$tmp/root/usr/lib/modprobe.d/omamobile-cpif.conf" \
+    || fail "$m is blacklisted, so only the modem's guarded start loads it"
+done
+# omamobile-modem and omamobile-modem-sit depend on these two names; the files
+# behind them must ship with the package that provides them
+grep -Eq '^provides=.*\bomamobile-modem-policy\b.*\bomamobile-sitd-policy\b' PKGBUILD \
+  || fail "the package provides the modem and SIT policies"
+sitd=$tmp/root/usr/lib/systemd/system/omamobile-sitd.service.d
+grep -qx 'Requires=omamobile-modem.service' "$sitd/10-device-modem.conf" \
+  && grep -qx 'After=omamobile-modem.service' "$sitd/10-device-modem.conf" \
+  || fail "sitd starts after the modem's unit and needs it"
+grep -q '^ExecStartPre=.*omamobile-modem-cp wait-online' "$sitd/20-cp-online.conf" \
+  || fail "sitd waits for the modem to be online"
+grep -qx 'ConditionPathExists=/dev/umts_ipc0' "$tmp/root/usr/lib/systemd/system/omamobile-sit-data.service.d/20-cp-online.conf" \
+  || fail "the data fallback is skipped without a modem"
+sitconf=$tmp/root/usr/lib/omamobile/modem-sit.conf.d/50-lynx.conf
+grep -qx 'follow_screen = yes' "$sitconf" || fail "sitd tells the modem when the screen goes off"
+! grep -Eq '^(\[audio\]|card)' "$sitconf" || fail "call audio stays off until it is proven on the 7a"
+[[ -z $(find "$tmp/root/usr/lib/systemd/system" -path '*.wants/*' -name 'omamobile-*mod*' -o -path '*.wants/*' -name 'omamobile-sit*') ]] \
+  || fail "the package enables neither the modem nor sitd"
+pass "the modem and SIT policies ship, and nothing starts the modem"
 # The charger, as on the Pixel 7: it loads at boot with both of its
 # options, after the gauge; without default_ilim_ua it turns charging off
 # at probe without a Type-C source, and tcpci_maxim would take the USB-C port.
@@ -209,13 +234,14 @@ grep -qx 'options max77759_charger default_ilim_ua=500000 temp_guard=1' "$mod/om
   || fail "the charger charges without a Type-C source, under the temperature guard"
 grep -qx 'softdep max77759_charger pre: max17042_battery' "$mod/omamobile-charger.conf" \
   || fail "the gauge loads before the charger, for the guard's first reading"
-for m in tcpci_maxim gpio_max77759 nvmem_max77759; do
+for m in tcpci_maxim gpio_max77759; do
   grep -qx "blacklist $m" "$mod/omamobile-max77759.conf" || fail "$m stays blacklisted"
 done
 grep -qx 'blacklist max77759_charger' "$mod/omamobile-max77759.conf" && fail "the charger is not blacklisted"
+grep -qx 'blacklist nvmem_max77759' "$mod/omamobile-max77759.conf" && fail "nvmem_max77759 loads, for the reboot reason"
 [[ $(grep -h '^options max77759_charger' "$mod/omamobile-charger.conf") == "$(grep -h '^options max77759_charger' ../omamobile-device-panther/vendor/modprobe.d/omamobile-charger.conf)" ]] \
   || fail "the charger options are the Pixel 7's"
-pass "the charger loads with its input limit and the temperature guard, after the gauge; tcpci_maxim and the GPIO and NVMEM cells stay out"
+pass "the charger loads with its input limit and the temperature guard, after the gauge; tcpci_maxim and the GPIO cell stay out, and the reboot-reason cell loads"
 [[ -x $tmp/root/usr/bin/omamobile-lynx-display-start ]] \
   || fail "install stages the display start script"
 [[ -f $tmp/root/usr/lib/systemd/system/omamobile-lynx-display.service ]] \
@@ -286,7 +312,26 @@ out=$(TEST_LOG=$gate/calls PATH="$gate/bin:$PATH" OMAMOBILE_LYNX_ROOT=$gate \
 
 pass "the panel gate allows only S6E3FC5"
 
-pass "install stages the udev rules, the USB link, the mirrorlist, the boot-success marker, the Bluetooth address unit and the display gate, and no radio"
+pass "install stages the udev rules, the USB link, the mirrorlist, the boot-success marker, the Bluetooth address unit, the AoC and the display gate, and no radio"
+
+# The AoC, as on the Pixel 7: the same script, unit and blacklist, but the
+# speakers' kernel ceiling stays low until protection is verified on the 7a
+diff <(grep '^blacklist' vendor/modprobe.d/omamobile-aoc.conf) <(grep '^blacklist' ../omamobile-device-panther/vendor/modprobe.d/omamobile-aoc.conf) \
+  || fail "the AoC's blacklist drifted from the panther package"
+for f in bin/omamobile-aoc-start vendor/systemd/system/omamobile-aoc.service \
+         vendor/modprobe.d/omamobile-fingerprint.conf; do
+  cmp -s "$f" "../omamobile-device-panther/$f" || fail "$f drifted from the panther package"
+done
+[[ $(readlink "$tmp/root/usr/lib/systemd/system/multi-user.target.wants/omamobile-aoc.service") == ../omamobile-aoc.service \
+   && -x $tmp/root/usr/bin/omamobile-aoc-start ]] || fail "the AoC starts at boot"
+grep -qE '^DTB_OVERLAYS="([^"]* )?aoc-core-test[ "]' device.conf || fail "the descriptor names the overlay that turns the AoC on"
+grep -qE '^depends=.*[( ]omamobile-sensors[ )]' PKGBUILD || fail "a phone that only updates gets the sensors package too"
+grep -qx 'blacklist aoc_core' "$mod/omamobile-aoc.conf" || fail "the AoC's modules load only behind the guard"
+for m in trusty_core trusty_log trusty_ipc trusty_virtio; do
+  grep -qx "blacklist $m" "$mod/omamobile-fingerprint.conf" || fail "$m is loaded by omamobile-aoc-start only"
+done
+! grep -q "^options.*speaker_protection=1" "$mod"/*.conf || fail "the speakers' kernel ceiling stays low until protection is verified"
+pass "the AoC starts at boot as on the Pixel 7"
 
 # USB is the last gateway: its route outlives an unplug, so ahead of Wi-Fi
 # it sent IPv4 into a dead cable (seen on raven, 2026-10-28).
@@ -295,3 +340,11 @@ net=vendor/systemd/network/20-usb-gadget.network
 metric=$(sed -n '/^\[Route\]/,/^\[/{s/^Metric=//p}' "$net")
 [[ ${metric:-0} -gt 700 ]] || fail "usb0's gateway goes after Wi-Fi (600) and mobile data (700)"
 pass "USB is the last gateway"
+
+# The address unit is for a controller (DEVTYPE host) only: a connection to a
+# device is hciN:HANDLE in the same subsystem (DEVTYPE link), and its unit
+# failed ("not a controller") at every connect.
+r=vendor/udev/rules.d/80-omamobile-bt-addr.rules
+grep -c '^ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci\[0-9\]\*", ENV{DEVTYPE}=="host", .*omamobile-bt-addr@%k\.service"$' "$r" >/dev/null ||
+  fail "the Bluetooth address rule matches controllers only (DEVTYPE host), not their connections"
+pass "the Bluetooth address rule matches controllers only, not their connections"

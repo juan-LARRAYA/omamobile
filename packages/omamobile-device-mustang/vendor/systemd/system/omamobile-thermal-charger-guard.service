@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Omamobile Pixel 10 thermal and 80%/75% bypass-charging guard
+DefaultDependencies=no
+After=local-fs.target systemd-udev-settle.service
+Before=display-manager.service multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/omamobile-thermal-charger-guard
+Restart=always
+RestartSec=2
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

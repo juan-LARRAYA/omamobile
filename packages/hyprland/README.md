@@ -31,7 +31,7 @@ reported the screen off, but the CRTC never turned off. See
   106 to 228 ms; without the patch the old buffers showed stretched for
   200 ms to a second. It is off unless `OMAMOBILE_ROTATION_HOLD=1` is in
   Hyprland's environment (read once at startup): `omamobile-device-panther`
-  sets it in `environment.d`, and the other phones rotate as before until
+  and `omamobile-device-husky` set it in `environment.d`, and the other phones rotate as before until
   it has run on them.
 - The lock surface follows a turn (0003). Hyprland 0.57 applies a monitor
   rule that differs from the active one only in "soft" properties, the

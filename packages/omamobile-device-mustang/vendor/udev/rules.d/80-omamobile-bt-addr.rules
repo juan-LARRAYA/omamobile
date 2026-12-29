@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Omamobile: give the Laguna AoC Bluetooth controller its real address
+# (omamobile-bt-addr@.service).
+# Controllers only (DEVTYPE host): a connection to a device is hciN:HANDLE in
+# the same subsystem (DEVTYPE link), and its unit would fail at every connect.
+ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci[0-9]*", ENV{DEVTYPE}=="host", DRIVERS=="google-lga-aoc", TAG+="systemd", ENV{SYSTEMD_WANTS}+="omamobile-bt-addr@%k.service"

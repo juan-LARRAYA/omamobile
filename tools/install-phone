@@ -1026,7 +1026,7 @@ if ((fmt == 2)); then
   # never "--set-active": that would start the other slot's bootloader at a
   # version nothing here has read.
   [[ " $ACTIVE_SLOTS " == *" $current_slot "* ]] ||
-    die "the phone runs from slot $current_slot, and this release installs only on slot ${ACTIVE_SLOTS// / or } (current-slot-not-accepted): installing on slot $current_slot is not supported yet. Don't switch the phone's slot to get past this; ask in an issue (https://github.com/derekross/omamobile/issues)"
+    die "the phone runs from slot $current_slot, and this release installs only on slot ${ACTIVE_SLOTS// / or } (current-slot-not-accepted): installing on slot $current_slot is not supported yet. Don't switch the phone's slot to get past this; ask in an issue (https://github.com/omamobile/omamobile/issues)"
   target=$current_slot
   ((reinstall == 0 && measure_ok == 0)) && [[ -z $slots_match ]] ||
     note "--reinstall, --bootloader-slots-match and --measure-other-slot are not used: this release installs on the slot the phone runs from"
@@ -1102,7 +1102,7 @@ for p in $BOOT_IMAGES; do
 done
 
 # --- The owner's answers -----------------------------------------------------
-RESERVED='^(root|alarm|omamobile|omandroid|omarchy|bin|daemon|mail|ftp|http|nobody|dbus|systemd-.*|tss|uuidd|alpm|git|avahi|cups|cups-browsed|lp|_talkd|polkitd|rtkit|qemu|brltty|gluster|rpc|libvirt-qemu|pcscd|nvidia-persistenced|sddm|builder|admin)$'
+RESERVED='^(root|alarm|omamobile|omandroid|omarchy|bin|daemon|mail|ftp|http|nobody|dbus|systemd-.*|tss|uuidd|alpm|git|avahi|cups|cups-browsed|lp|_talkd|polkitd|rtkit|qemu|brltty|gluster|rpc|libvirt-qemu|pcscd|nvidia-persistenced|sddm|builder|admin|adm|audio|clock|disk|docker|empower|feedbackd|floppy|games|i2c|input|kmem|kvm|locate|lock|log|mem|network|optical|power|proc|render|rfkill|scanner|seat|sgx|smmsp|storage|sys|tty|users|utmp|uucp|video|wheel)$'
 USERNAME_RE='^[a-z_][a-z0-9_-]{0,31}$'
 HOSTNAME_RE='^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$'
 SSHKEY_RE='^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,3}( [ -~]*)?$'
@@ -1381,7 +1381,7 @@ if ((fmt == 2 && !dry)); then
   # Read back (read-only): still the same slot, and its flags after the writes
   read_vars
   [[ $(var current-slot) == "$target" ]] ||
-    die "after the writes the phone reports current slot '$(var current-slot)', not $target: it is not restarted. Ask in an issue before you restart it (https://github.com/derekross/omamobile/issues)"
+    die "after the writes the phone reports current slot '$(var current-slot)', not $target: it is not restarted. Ask in an issue before you restart it (https://github.com/omamobile/omamobile/issues)"
   slot_flags_read after
   slot_flags_line after "after the writes"
 fi

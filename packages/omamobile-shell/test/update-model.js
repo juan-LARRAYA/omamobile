@@ -55,6 +55,23 @@ test("overview: packages only, up to date, blocked, not checked yet", () => {
   assert.strictEqual(blocked.canUpdate, false)
   assert.deepStrictEqual(blocked.blockers, ["Battery at 12%"])
   assert.strictEqual(M.overview(null).canUpdate, false)
+  const failed = M.overview({ ok: false, checked: false, omarchy: "4.0.4-2", update_count: 0, blockers: ["could not check for updates (offline?)"] })
+  assert.strictEqual(failed.title, "Couldn't check for updates")
+  assert.ok(!failed.body.includes("current"), failed.body)
+  assert.strictEqual(failed.canUpdate, false)
+  assert.strictEqual(failed.upToDate, false)
+  assert.strictEqual(M.overview({ ok: false, checked: false, blockers: ["not installed"] }).body, "")
+})
+
+test("overview: an update that stopped after the packages", () => {
+  const stopped = M.overview({ ok: true, unfinished: true, checked: true, omarchy: "4.0.5-1", update_count: 0, blockers: [] })
+  assert.strictEqual(stopped.title, "The last update didn't finish")
+  assert.strictEqual(stopped.canUpdate, true)
+  assert.strictEqual(stopped.upToDate, false)
+  const more = M.overview({ ok: true, unfinished: true, checked: true, omarchy: "4.0.5-1", update_count: 2, blockers: [] })
+  assert.strictEqual(more.title, "2 package updates")
+  const low = M.overview({ ok: false, unfinished: true, checked: true, update_count: 0, blockers: ["Battery at 12%"] })
+  assert.strictEqual(low.canUpdate, false)
 })
 
 test("battery line", () => {

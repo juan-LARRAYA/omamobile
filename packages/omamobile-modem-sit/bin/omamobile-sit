@@ -12,7 +12,8 @@
   omamobile-sit sms send NUMBER TEXT   one SMS (several parts if needed)
   omamobile-sit sms list [--json]      received, not yet deleted
   omamobile-sit sms delete ID
-  omamobile-sit data on|off            the cellular fallback route (rmnet)
+  omamobile-sit data on|off            the cellular fallback route (rmnet);
+                                       kept over a restart
   omamobile-sit radio on|off           AT+CFUN 1/0 (registration and bearers go
                                        with "off"; a restart needs a reboot)
 
@@ -20,6 +21,7 @@ Root and members of the [control] group (/etc/omamobile/modem-sit.conf,
 default wheel) may use it; "watch" and "status --json" fall back to the
 world-readable /run/omamobile-sit/state.json.
 """
+import configparser
 import json
 import os
 import socket
@@ -29,6 +31,8 @@ import time
 import uuid
 
 RUN = os.environ.get('OMAMOBILE_SIT_RUN', '/run/omamobile-sit')
+CONFIG = os.environ.get('OMAMOBILE_SIT_CONFIG', '/etc/omamobile/modem-sit.conf')
+CONFIG_HELPER = os.environ.get('OMAMOBILE_SIT_CONFIG_HELPER', '/usr/lib/omamobile-sit/omamobile-sit-config')
 
 
 def request(action, timeout=25, **args):
@@ -61,6 +65,32 @@ def sitd_running():
     state = subprocess.run(['systemctl', 'is-active', 'omamobile-sitd.service'],
                            capture_output=True, text=True).stdout.strip()
     return state in ('active', 'activating', 'reloading')
+
+
+def stored_data():
+    """The stored mobile data choice; None when it can't be read."""
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        with open(CONFIG) as f:
+            parser.read_file(f)
+        return parser.getboolean('data', 'enabled', fallback=True)
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError, configparser.Error):
+        return None
+
+
+def store_data(on):
+    """Keep the choice for the next start of the data service (a restart of
+    the phone, sitd's reconnect). True when it is stored."""
+    if stored_data() is on:
+        return True
+    helper = [CONFIG_HELPER, 'set', 'data', 'on' if on else 'off']
+    command = helper if os.geteuid() == 0 else ['pkexec'] + helper
+    try:
+        return subprocess.run(command, stdout=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        return False
 
 
 def live_call(state, wanted=('ringing-in', 'waiting', 'active', 'dialing', 'ringing-out', 'held')):
@@ -147,12 +177,20 @@ def main(argv):
             return 0
         if cmd == 'data' and rest in (['on'], ['off']):
             verb = 'start' if rest[0] == 'on' else 'stop'
+            # Stored first, for "off" too: a start by sitd's reconnect in
+            # between then already finds mobile data switched off.
+            stored = store_data(verb == 'start')
             # The data unit requires omamobile-sitd.service, so starting it
             # with sitd stopped would start sitd too, a second start-up on
             # the same CP, which sitd doesn't support. Refuse instead.
             if verb == 'start' and not sitd_running():
                 raise RuntimeError("the phone service isn't running this boot; restart the phone")
-            return subprocess.run(['systemctl', verb, 'omamobile-sit-data.service']).returncode
+            if verb == 'start' and not stored:
+                raise RuntimeError("mobile data couldn't be switched on: the choice wasn't stored")
+            code = subprocess.run(['systemctl', verb, 'omamobile-sit-data.service']).returncode
+            if not stored and code == 0:
+                raise RuntimeError("mobile data is off, but only until the next restart: the choice wasn't stored")
+            return code
     except (OSError, RuntimeError, ValueError) as error:
         print('omamobile-sit:', error, file=sys.stderr)
         return 1

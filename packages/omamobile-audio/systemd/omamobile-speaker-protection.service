@@ -16,9 +16,13 @@ Requires=omamobile-aoc.service
 After=omamobile-aoc.service
 Wants=omamobile-speaker-watch.service
 Before=systemd-user-sessions.service
+# Here, not in the microphones' unit: when both are enabled, systemd drops the
+# start of the unit that is conflicted with, before any condition is checked.
+Conflicts=omamobile-audio-mics.service
 # The AoC's sound card on gs201 (181d0000) or gs101 (175d0000). Raven runs
-# stage media under protection (raven AUDIO-PLAN.md R6); c9 and earpiece
-# mode stay cheetah's (C9_SYSTEMS, EAR_SYSTEMS in the script).
+# stage media under protection (raven AUDIO-PLAN.md R6); c9 stays cheetah's
+# and earpiece mode cheetah's and panther's (C9_SYSTEMS, EAR_SYSTEMS in the
+# script).
 ConditionPathExists=|/sys/bus/platform/devices/181d0000.aoc
 ConditionPathExists=|/sys/bus/platform/devices/175d0000.aoc
 

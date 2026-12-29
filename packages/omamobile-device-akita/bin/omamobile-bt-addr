@@ -33,6 +33,15 @@ done
 # on once first, then cycle it around the change, and leave it on.
 powered=$(grep -c 'current settings:.*powered' <<< "$info" || true)
 if ((!powered)); then
+  # Bluetooth switched off (rfkill) cannot power on. That is the user's
+  # choice, not a failure: leave the switch alone and the placeholder in
+  # place. Nothing runs this again on unblock; the next boot sets it.
+  for state in /sys/class/bluetooth/"$hci"/rfkill*/state; do
+    [[ -r $state ]] || continue
+    case $(< "$state") in 0 | 2) ;; *) continue ;; esac
+    echo "$hci is blocked by rfkill; its address is set at the next boot with Bluetooth on"
+    exit 0
+  done
   btmgmt --index "$index" power on > /dev/null
   info=$(btmgmt --index "$index" info 2> /dev/null || true)
   grep -q 'current settings:.*powered' <<< "$info" || {

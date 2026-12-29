@@ -1,6 +1,6 @@
 # omamobile-shell
 
-Omamobile's phone profile for Omarchy's own shell. It isn't a fork: these are ordinary Omarchy shell plugins plus a phone `shell.json`, linked into the user's config by `omamobile-setup-user`.
+Omamobile's phone profile for Omarchy's own shell. It isn't a fork: these are ordinary Omarchy shell plugins plus a phone `shell.json`, linked into the user's config by `omamobile-setup-user`. A plugin folder there that is a real directory is the user's own copy of that plugin, and stays as it is.
 
 | Path | What it is |
 | --- | --- |
@@ -29,6 +29,7 @@ Omamobile's phone profile for Omarchy's own shell. It isn't a fork: these are or
 | `bin/omamobile-screenshot-edit` | Tensaku as Omarchy opens a screenshot in it (`tensaku-edit`), with GTK's simple input-method context so the on-screen keyboard doesn't come up over the image (show it by hand for the text tool). `omamobile-setup-user` gives Tensaku's own entry (drawer, Loupe's Open With) the same context once, and `hypr/phone.lua` maximizes its window, which Omarchy floats by class |
 | `bin/omamobile-osk-guard` | Turns the on-screen keyboard (`screen-keyboard-enabled`) back on when it was left off with no screensaver running (a user unit for every graphical session) |
 | `bin/omamobile-doubletap` | Double tap to wake, as on Android: two taps within 0.4 s and about 150 px of each other (14 % of the touchscreen's width) on a dark phone wake it as a short power press does (`omamobile-keys double-tap`, which leaves a lit screen alone). `hypr/phone.lua` turns Hyprland's `misc:mouse_move_enables_dpms` off, so a single touch no longer lights the screen; on the lock no touch wakes it either (patch 0029), and this daemon wakes it through `omamobile-keys double-tap`. With the phone in a pocket (proximity near, through iio-sensor-proxy, claimed only from the first dark tap until 2 s after the last) the double tap is skipped; without a proximity sensor it wakes as before. A screen that goes dark while unlocked (an idle blank, the panel powered off by hand) is locked at once (`omamobile-keys dark-unlocked`), as on Android: Hyprland sends a touch to the window under it whatever the screen's state, so on a dark unlocked phone it reached an app no one could see. It works while the phone is awake: a double tap can't wake it from sleep (with the sleep toggle on, the first 30 s after the screen goes off). It times a double tap from one lift to the next touch, and it only wakes: the lock itself ignores touches while dark (0029). The touchscreen is the first input device with `INPUT_PROP_DIRECT`, `BTN_TOUCH` and `ABS_MT_POSITION_X`, read without a grab (the user is in the `input` group). A user unit for every graphical session |
+| `bin/omamobile-longpress-menu` | Long press for the context menu in Chromium-family browsers (Brave, Chromium, Chrome, Vivaldi, Edge, Thorium) and their app windows, which Omarchy's web apps are (class `chrome-<host>__…-Default`, `brave-…`); Electron apps report their own class and are not matched. On Wayland these never open one from touch, so a phone has no "open link in new tab". **Off by default**: Settings > Accessibility creates `~/.local/state/omarchy/toggles/omamobile-longpress-menu`, and the user unit runs only while it exists. It reads the touchscreen without a grab (the user is in the `input` group), and on one finger held still for 0.5 s asks Hyprland where that is in its layout (the monitor's position, scale and transform, so a rotated screen works). It acts only over a Chromium-family window and under no open shell surface, so the shell's own long presses and foot's selection are untouched: the overlays the shell keeps mapped with an input mask (launcher, notifications, dock, bar, back edges, home) count only while they take the keyboard (an open drawer, a reply), and any other top or overlay layer (quick settings, a call, a sheet) always does; keyboard interactivity comes from `hyprctl repl`, which `hyprctl -j layers` leaves out. When the finger lifts (Chromium drops pointer input while a touch is down) it moves the pointer there (`hl.dsp.cursor.move`) and right-clicks through `wlrctl`'s virtual pointer (`packages/wlrctl`, patched so a click reaches the surface under the pointer); without `wlrctl` it does nothing. `OMAMOBILE_LONGPRESS_DEBUG=1` logs each hold and cancel. Runs as the user; no uinput |
 | `bin/omamobile-sleepd` | Sleep (s2idle) once the screen has been off behind a secure lock for `OMAMOBILE_SLEEP_AFTER_OFF` s (30), and again 5 s after a dark resume; `now` for the power key (`omamobile-keys`), `check` to see what holds it awake. Refuses with the screen on, Stay awake on, an SSH session open, a logind sleep block inhibitor (calls, GNSS) or a RUNNING PipeWire sink. A user unit for every graphical session, **off until `omarchy-toggle omamobile-sleep on`** (device/cheetah/SUSPEND-PLAN.md 6.2) |
 | `bin/omamobile-weather` | The current weather for the lock screen's glance (`~/.local/state/omamobile/weather.json`, with the `source` it used) from Open-Meteo, at login and every 30 minutes (`omamobile-weather.timer`, a user unit for every graphical session). Where, in order: the phone's position from GeoClue at city accuracy, at most every 3 h and only while the Location switch is on and GeoClue has an agent for the user (omamobile-gnss's unit, or any other instance of GeoClue's demo agent the user runs; never a prompt); the setting `~/.config/omamobile/weather.json` (`omamobile-weather set "State College, PA" F`, or `{"latitude", "longitude"}`; `"location": "fixed"` puts it before the position); the home screen's today widget's city, or the weather widget's named place. Unit: the setting's, else the locale's. A failure keeps the old reading; a run that starts before the network is back (login, or the catch-up run on resume) tries again with backoff for up to 75 s and then gives up without failing the unit. `omamobile-weather show` says where it would look |
 | `bin/omamobile-fp-enroll` | fprintd enrollment helper the fingerprint screen runs (JSON lines) |
@@ -106,13 +107,27 @@ The package contract follows omarchy-mac's: `./install DESTDIR` stages files and
 
 Develop on a desktop with `phone/dev/run-desktop` from the repo root.
 
-### Chromium and Grok Bot sizing
+### Chromium, Grok Bot and 1Password sizing
 
 `omamobile-browser-setup`, called by user setup and again by the phone bar at
-shell start, fits both apps to the same
+shell start, fits Chromium and Grok Bot to the same
 578 px layout from the internal output's short logical side. It keeps the
 reference phone's 0.83 cap: 480 px gives 0.83, 405 px gives 0.70 and 360 px
-gives 0.62. Geometry comes from Hyprland when available, or an internal DRM
+gives 0.62. When 1Password is installed, the same helper fits its Electron main
+window (hardcoded 640 px minimum width) to at least 640 px (0.75 at 480 px,
+0.63 at 405 px, 0.56 at 360 px, capped at 1; at 360 px the 0.56 factor yields
+small text) by writing a once-only user `.desktop` override and a
+`app-com.onepassword.OnePassword@autostart.service` systemd user drop-in
+(1Password rewrites `~/.config/autostart/` on every start without a scale flag,
+and its single-instance lock would otherwise keep an unscaled background
+instance alive). The user `.desktop` copy shadows the package's file across
+updates; delete `~/.local/share/applications/1password.desktop` and the
+`omamobile-browser-fit-1password` marker to regenerate a fresh copy.
+`hypr/phone.lua` routes Omarchy's `SUPER + SHIFT + SLASH` hotkey through
+`omamobile-launch app 1password` when 1Password is installed and the user
+hasn't bound that key.
+
+Geometry comes from Hyprland when available, or an internal DRM
 mode plus the numeric scale in `hypr/monitors.lua` before the compositor runs.
 DSI, eDP and simpledrm's Unknown outputs are supported; external outputs are
 ignored. Missing geometry defers only the scale factor. Chromium's user agent,
@@ -120,8 +135,8 @@ input-method and no-first-run defaults are written independently. The shell
 retry obtains live geometry for an auto or computed Lua scale; helper failure
 does not stop the remaining user setup.
 
-Defaults run once, tracked by `omamobile-browser-fit-chromium` and
-`omamobile-browser-fit-grok-bot` in Omarchy's done directory, with
+Defaults run once, tracked by `omamobile-browser-fit-chromium`,
+`omamobile-browser-fit-grok-bot` and `omamobile-browser-fit-1password` in Omarchy's done directory, with
 `omamobile-browser-defaults-chromium` preserving removals while scale is
 deferred. Old Chromium
 per-feature markers also count: deleting a mobile UA, input-method flag or

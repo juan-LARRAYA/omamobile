@@ -76,6 +76,17 @@ case $1 in
           [[ -e $FAKE/held/$amp ]] || rm -f "$FAKE/running/$amp"
         elif [[ $old == off ]]; then
           echo "load $amp" >> "$FAKE/log"
+          # FAKE_FAILLOAD=N: the first N loads of each amp fail on the SPI bus, as on the
+          # phone (spi1.1 res -110): Preload reads on, no controls appear
+          # (simplified: this fake loads only on off -> on; the real cs35l41 driver,
+          # with toggle_preload, also tries a load on on -> off and drops it)
+          if [[ -n ${FAKE_FAILLOAD:-} ]]; then
+            k=$(cat "$FAKE/failloads.$amp" 2>/dev/null || echo 0)
+            if ((k < FAKE_FAILLOAD)); then
+              echo $((k + 1)) > "$FAKE/failloads.$amp"; echo "loadfail $amp" >> "$FAKE/log"
+              echo "$v" > "$FAKE/val/$(key "$n")"; exit 0
+            fi
+          fi
           # the first load adds the firmware controls; with FAKE_LATE all but
           # CAL_R appear only after that many more listings (the driver adds
           # each from its own work item)
@@ -240,6 +251,25 @@ rc=0; out=$(FAKE_LATE=3 run) || rc=$?
 [[ $rc == 0 && $(cal_writes) == "$want_writes" ]] || fail "late controls are waited for: $out"
 clean "late controls"
 pass "it waits for every firmware control it uses, not only CAL_R"
+
+# 4b. the first load fails (seen on 3 of 6 boots on 2026-12-13): Preload
+# off then on loads it once more and the run goes on
+reset
+rc=0; out=$(FAKE_FAILLOAD=1 run) || rc=$?
+[[ $rc == 0 && $out == *"Top: the protection firmware's controls did not appear; loading the firmware once more"* && $out == *"handed to both DSPs"* ]] \
+  || fail "a failed first load is loaded once more: $out"
+[[ $(cal_writes) == "$want_writes" ]] || fail "the CAL writes after a reload: $(cal_writes)"
+[[ $(grep -c '^loadfail ' "$F/log") == 2 && $(grep -c '^load ' "$F/log") == 4 ]] || fail "each amp: one failed load, then one good one"
+[[ $(grep -c 'cset Top DSP1 Preload Switch = off' "$F/log") == 1 && $(grep -c 'Bottom DSP1 Preload Switch = off' "$F/log") == 1 ]] \
+  || fail "each amp whose load failed gets Preload off once"
+clean "a failed first load"
+# both loads of Top fail: it gives up with Preload on, nothing written
+reset
+rc=0; out=$(FAKE_FAILLOAD=2 run) || rc=$?
+[[ $rc == 1 && $out == *"Top: the protection firmware's controls did not appear (firmware not loaded)"* ]] || fail "a second failed load fails the run: rc $rc $out"
+[[ -z $(cal_writes) && $(grep -c '^loadfail Top' "$F/log") == 2 ]] || fail "nothing is written after two failed loads"
+[[ $(<"$F/val/Top_DSP1_Preload_Switch") == on ]] || fail "Top's Preload Switch is left on after two failed loads"
+pass "a failed first firmware load is loaded once more (Preload off, on); a second failure gives up with Preload on"
 
 # 5. both DSPs already ran: Preload off, then on (a reload), then the writes
 reset; loaded_and_run

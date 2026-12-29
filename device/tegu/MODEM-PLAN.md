@@ -10,14 +10,14 @@ G1-G2 passed: gnssd loads Kepler's firmware and talks CHPP over SPI;
 **G3: a position fix on the owner's kernel (2026-10-30, evening).**
 The CHPP link lost bits because spi-s3c64xx's flush cleared the packet
 count before turning the channels off
-(derekross/linux-omamobile#150). That fix alone does it: a pin drive
+(omamobile/linux-omamobile#150). That fix alone does it: a pin drive
 change (linux-omamobile#151) was credited at first and withdrawn on 10-31, see cause 2.
 Fixed (2026-11-01): the SoC hang under GNSS traffic. The CP link powers
 down and up about twice a second, as on stock, and cpif writes the AP2CP
 lines on PERIC0 each time; the PERIC0 GPIO bus clock was a manual gate
 that the pin controller switched off after every access, and that hung the
 SoC within minutes. Kept on
-(<https://github.com/derekross/linux-omamobile/pull/172>), five
+(<https://github.com/omamobile/linux-omamobile/pull/172>), five
 sessions ran with no reset, the longest 30 minutes and 3759 link cycles
 (G3-L1).
 **The SIM (2026-11-02): registered on LTE, mobile data up, texts both
@@ -619,7 +619,7 @@ files and devices it opens or fails to open (observation only).
 
 ### G3, fifth to eighth tries (2026-10-29, night, same kernel, on the charger, outdoors spot)
 
-- **strace of gnssd across engine starts** (the g7 scripts, commit 8d77391d9 of [linux-omamobile#137](https://github.com/derekross/linux-omamobile/pull/137)):
+- **strace of gnssd across engine starts** (the g7 scripts, commit 8d77391d9 of [linux-omamobile#137](https://github.com/omamobile/linux-omamobile/pull/137)):
   the HAL's request reaches gnssd, gnssd talks CHPP to Kepler over
   `gnss_ipc` normally (the all-zero reads after each write are the SPI
   full-duplex bytes Google's `send_betp` passes up by design), and Kepler
@@ -769,7 +769,7 @@ The next step is the clock itself, in the kernel: let spi-s3c64xx reach 12.5 MHz
 
 ### G3, twenty-fourth to thirty-fourth tries: stock's clock, mode 1 reads, where the bytes go (2026-10-29, small hours)
 
-**Stock's clock, tried (twenty-fourth try):** Google's zuma CMU table (`cmucal-vclk.c`, `div_clk_hsi0_usix_12mhz_lut_params` = div 1, mux 1) makes USI3's 12 MHz from OSCCLK / 2 (12.288 MHz, a 3.07 MHz SPI clock). A test module set exactly that (mux to OSCCLK, divider held at /2, 8-bit, delay 0). Framing broke as in the other OSCCLK try: Kepler resent one frame (`68 43 00 20 01 00 0a ...`) for seconds, and every copy arrived shifted by the same 4 bits across many separate reads, then by 5, then 6. So Kepler's bit counter runs on across chip-select cycles, and on OSCCLK it gains or loses clocks; on the 399.36 MHz parent (baseline, 6.24 MHz) the frames stay at bit 0 and only single bytes are misread. A clk-zumapro change that lets USI3 reach OSCCLK / 2 is drafted but not worth a kernel until the slip is understood; it would reproduce this test (later: [linux-omamobile#138](https://github.com/derekross/linux-omamobile/pull/138)). The palmtop is on the baseline again.
+**Stock's clock, tried (twenty-fourth try):** Google's zuma CMU table (`cmucal-vclk.c`, `div_clk_hsi0_usix_12mhz_lut_params` = div 1, mux 1) makes USI3's 12 MHz from OSCCLK / 2 (12.288 MHz, a 3.07 MHz SPI clock). A test module set exactly that (mux to OSCCLK, divider held at /2, 8-bit, delay 0). Framing broke as in the other OSCCLK try: Kepler resent one frame (`68 43 00 20 01 00 0a ...`) for seconds, and every copy arrived shifted by the same 4 bits across many separate reads, then by 5, then 6. So Kepler's bit counter runs on across chip-select cycles, and on OSCCLK it gains or loses clocks; on the 399.36 MHz parent (baseline, 6.24 MHz) the frames stay at bit 0 and only single bytes are misread. A clk-zumapro change that lets USI3 reach OSCCLK / 2 is drafted but not worth a kernel until the slip is understood; it would reproduce this test (later: [linux-omamobile#138](https://github.com/omamobile/linux-omamobile/pull/138)). The palmtop is on the baseline again.
 
 **Read in mode 1, write in mode 0 (twenty-fifth and twenty-sixth tries).** The baseline's raw reads show more than single bytes: about 80% of CHPP frames arrive one whole bit late (the preamble found at bit offset 1, so CHPP never sees it), which is where most ACK timeouts come from. Feedback delay 3 at 8 bits changed nothing (57 bad checksums, same split of offsets). A test module that switches `spi->mode` per transfer (read-only transfers in mode 1, writes in mode 0; spi-s3c64xx reconfigures on every transfer because its `cur_speed` never equals the rate asked) put every frame at bit offset 0 for the first time on the as-ported clock: short frames pass, the engine reports satellites, the watchdog fires later. Long frames (279 bytes) still fail: the first byte or two after each read's chip select are damaged (in one string Kepler resent, the byte after a 60-byte boundary read `6` in one copy and `8` in the next, and `11 00 11` became `41`). 60-byte reads, so spi-s3c64xx never splits a read, didn't change that. Two resets came from the modem side, not the SPI: after Kepler's watchdog resets, gnssd reloads the image over the CP's PCIe link (`IOCTL_READ_GNSS_IMAGE`, then "PHY isolated"), and the SoC reset within a second (03:15, and 02:43 after the hs60 run). Frequent Kepler resets are therefore a crash risk until the link is fixed; keep GNSS runs short. Separately, two boots reset at about 34 s, right after Bluetooth started (01:41, 03:03), before any GNSS step.
 
@@ -852,7 +852,7 @@ three kinds:
 
 ### G3, the morning of 10-29: the clock fixed, the cut fixed, and what is left (thirty-fifth to forty-fourth tries)
 
-[V] Two kernel changes, built from the gn3 source (`~/tegu/int-dt-20261026/kernel` on maclab, the reproducible build; the first attempt from `wt-modem` carried an older USI4 clock table and broke the audio I2C) and pushed as boot images only: spi-s3c64xx no longer cuts a transfer that fills the FIFO (64 bytes in one polled piece; the 32 + 32 test had shown every frame crossing a piece boundary failing with chip select held, so the cut, not the chip-select release, lost the bytes), and clk-zumapro lets USI3 reach OSCCLK (`nMUX`, so the framework may reparent, plus `CLK_SET_RATE_PARENT` on the divider and the source gate): `zumapro_gout_hsi0_usi3_ip` now reads 12.288 MHz after the first transfer, a 3.072 MHz bus, stock's rate. Both are in [linux-omamobile#138](https://github.com/derekross/linux-omamobile/pull/138) (in review; branch `tegu-spi-word-pieces`, replacing the closed #135). The morning's tries (thirty-fifth to forty-fourth) ran on those images; their `uname -r` is the night's string, `7.3.0-rc6-omamobile-tegu-s2mpg15-m1-g991042e2eff3-dirty`, because the build fixes LOCALVERSION, so the release does not change between these builds and the Image's sha256 tells them apart: `Image-osc` (sha256 7d620900…, the first attempt) and `Image-osc2` (75a44a1a…, the one the tries ran; `Image-nosplit` in the same directory is that same image), with the repack scripts in `logs/tegu-gnss-w32-20261029/`. Graphics, audio bring-up and touch are unaffected on that kernel. The SPI block's own prescaler does not exist on this IP (CLK_CFG reads 0 and ignores writes).
+[V] Two kernel changes, built from the gn3 source (`~/tegu/int-dt-20261026/kernel` on maclab, the reproducible build; the first attempt from `wt-modem` carried an older USI4 clock table and broke the audio I2C) and pushed as boot images only: spi-s3c64xx no longer cuts a transfer that fills the FIFO (64 bytes in one polled piece; the 32 + 32 test had shown every frame crossing a piece boundary failing with chip select held, so the cut, not the chip-select release, lost the bytes), and clk-zumapro lets USI3 reach OSCCLK (`nMUX`, so the framework may reparent, plus `CLK_SET_RATE_PARENT` on the divider and the source gate): `zumapro_gout_hsi0_usi3_ip` now reads 12.288 MHz after the first transfer, a 3.072 MHz bus, stock's rate. Both are in [linux-omamobile#138](https://github.com/omamobile/linux-omamobile/pull/138) (in review; branch `tegu-spi-word-pieces`, replacing the closed #135). The morning's tries (thirty-fifth to forty-fourth) ran on those images; their `uname -r` is the night's string, `7.3.0-rc6-omamobile-tegu-s2mpg15-m1-g991042e2eff3-dirty`, because the build fixes LOCALVERSION, so the release does not change between these builds and the Image's sha256 tells them apart: `Image-osc` (sha256 7d620900…, the first attempt) and `Image-osc2` (75a44a1a…, the one the tries ran; `Image-nosplit` in the same directory is that same image), with the repack scripts in `logs/tegu-gnss-w32-20261029/`. Graphics, audio bring-up and touch are unaffected on that kernel. The SPI block's own prescaler does not exist on this IP (CLK_CFG reads 0 and ignores writes).
 
 [V] Reads, with every byte dumped to the kernel log (a gnssif built with `GNSS_PKT_DEBUG`, 64 bytes per line) and short 12-second sessions so Kepler's watchdog does not pile up resets:
 - Mode 0 at stock's clock is marginal at every feedback delay: the per-read detector flips between "on time" and "one bit late" within a session, and long frames fail wherever it flips. (Delay 3 at 6.24 MHz had looked stable only because the session was short.)
@@ -863,7 +863,7 @@ three kinds:
 So with the clock and the cut right, what is left is one byte per back-to-back chip-select cycle in mode 1, or a half-bit sampling margin in mode 0, which is exactly the kind of question a logic analyzer on SPI21's SCLK, CS and MISO answers in a minute and software guessing does not. The palmtop runs the new kernel with the as-ported modules. The resets during this morning's sessions were mostly the curated startup's 150 s dead-man after its own false-positive fault check (an `OF: overlay: WARNING` line), rebooting through `reboot-to bootloader`; a few hard resets with no record in pstore remain unexplained (`logs/morning-20261029.md` item 7).
 
 **The night's test code and the partition check** (the maintainer's points 4 and 5 on #138):
-- bring-up branch: [linux-omamobile#137](https://github.com/derekross/linux-omamobile/pull/137) (draft, `tegu-gnss-spi-bringup` on the owner's fork, head 8d77391d9, on top of the two kernel fixes): the gnssif_spi driver as ported (bb9999570), then one commit per variant in the order of the tries: 32-byte reads (401016f37), spi_mode and speed_hz (21cea1dd0), 32-bit words (45b492116), 60-byte pieces (7eec92532), w32p32 (c5223f5fc), the `fb_delay`/`cs_setup_us`/`osc` parameters with the USI3 mux write (cc78f333d), 8-bit words (840cac155), `hs` (e497c8be0, f8013d08b), the USI3 divider hold of the twenty-fourth try (b587e76f4), `rx_cpha`, the per-transfer `spi->mode` switch (f2dcd5241), `hold` (e8d4d64e2), `realign` 1-3 and `txshift` (b5229f35d, ff0eadd34, dacf3e304, a0877abc3), and the morning's `piece`, `carry`, `rx_gap_us`, the byte dump, `tx_gap_us`, padded writes, `psr` and `cs_hold_us` (dae13a1f9 to b8c423dda); the pdma1 ID probe and the runtime PL330 memcpy module (5f786c818, 288a87ecc); the feedback-delay-0, auto-CS, pdma1 and pdma1-swapped overlays (4d5548b4d); the g7 scripts and the offline CRC and bit-offset checks (8d77391d9). There was no separate USI3 mux-and-divider module: the mux write is the `osc` parameter and the divider hold the `div` parameter inside gnss_spi. Each test DTB and each of the morning's images reached slot B through our `bin/omamobile push`, run by a local wrapper that first runs `bin/omamobile images` with the base DTB and the overlays; `push` writes the `_b` images with `dd`, verifies them by sha256 and reboots with `reboot-to omamobile`. Never fastboot.
+- bring-up branch: [linux-omamobile#137](https://github.com/omamobile/linux-omamobile/pull/137) (draft, `tegu-gnss-spi-bringup` on the owner's fork, head 8d77391d9, on top of the two kernel fixes): the gnssif_spi driver as ported (bb9999570), then one commit per variant in the order of the tries: 32-byte reads (401016f37), spi_mode and speed_hz (21cea1dd0), 32-bit words (45b492116), 60-byte pieces (7eec92532), w32p32 (c5223f5fc), the `fb_delay`/`cs_setup_us`/`osc` parameters with the USI3 mux write (cc78f333d), 8-bit words (840cac155), `hs` (e497c8be0, f8013d08b), the USI3 divider hold of the twenty-fourth try (b587e76f4), `rx_cpha`, the per-transfer `spi->mode` switch (f2dcd5241), `hold` (e8d4d64e2), `realign` 1-3 and `txshift` (b5229f35d, ff0eadd34, dacf3e304, a0877abc3), and the morning's `piece`, `carry`, `rx_gap_us`, the byte dump, `tx_gap_us`, padded writes, `psr` and `cs_hold_us` (dae13a1f9 to b8c423dda); the pdma1 ID probe and the runtime PL330 memcpy module (5f786c818, 288a87ecc); the feedback-delay-0, auto-CS, pdma1 and pdma1-swapped overlays (4d5548b4d); the g7 scripts and the offline CRC and bit-offset checks (8d77391d9). There was no separate USI3 mux-and-divider module: the mux write is the `osc` parameter and the divider hold the `div` parameter inside gnss_spi. Each test DTB and each of the morning's images reached slot B through our `bin/omamobile push`, run by a local wrapper that first runs `bin/omamobile images` with the base DTB and the overlays; `push` writes the `_b` images with `dd`, verifies them by sha256 and reboots with `reboot-to omamobile`. Never fastboot.
 - partition check (2026-10-29 10:20, after the night's sessions and resets, release `7.3.0-rc6-omamobile-tegu-s2mpg15-m1-g991042e2eff3-dirty`): `efs`, `efs_backup`, `modem_userdata`, `persist`, `modem_a` and `modem_b`, each found by `PARTNAME` and read with `sha256sum` only, all match the 10-28 read-only backup (`tegu-protected-post-android-20261028T174253Z`, off-repo), all `ro=1`, none mounted. The boots from 07:34 to 09:19 local, the morning's tries among them, ran before this check, so it covers them and their resets too; the next modem session starts from this baseline.
 
 **Stock's SPI configuration, read from the sources (2026-10-29, afternoon; no
@@ -903,13 +903,13 @@ with the controller's own swap (`SWAP_CFG` as Google programs it, a small
 addition to the zumapro port) rather than a software swap. No analyzer in
 either.
 
-**Parked (2026-10-29, the owner's decision):** no logic analyzer, and no more module-level guessing. The two kernel changes stay ([linux-omamobile#138](https://github.com/derekross/linux-omamobile/pull/138), the signed-off replacement of #135); the as-ported gnssif and gnss_spi run on the palmtop. GNSS resumes when either a stock capture of SPI21's timing or a new idea about the first byte of a back-to-back block turns up.
+**Parked (2026-10-29, the owner's decision):** no logic analyzer, and no more module-level guessing. The two kernel changes stay ([linux-omamobile#138](https://github.com/omamobile/linux-omamobile/pull/138), the signed-off replacement of #135); the as-ported gnssif and gnss_spi run on the palmtop. GNSS resumes when either a stock capture of SPI21's timing or a new idea about the first byte of a back-to-back block turns up.
 
 ### G3-A, forty-fifth try: automatic chip select at stock's clock (2026-10-30, morning, `7.3.0-rc6-omamobile-tegu-s2mpg15-m1-g991042e2eff3-dirty`)
 
 [V] One DTB round, attended, on the charger, as the paragraph above set it
 out: the gn3 DTB plus the two overlays from
-[linux-omamobile#137](https://github.com/derekross/linux-omamobile/pull/137),
+[linux-omamobile#137](https://github.com/omamobile/linux-omamobile/pull/137),
 `gnss-spi-autocs` (the SPI node's compatible becomes `google,gs101-spi`, so
 the controller drives nCS itself) and `gnss-spi-fb0` (feedback delay 0),
 8-bit words at 3.07 MHz. The boot's device tree read back `google,gs101-spi`
@@ -962,7 +962,7 @@ failure, no Kepler fault, no CP link isolation, no UFS error, no reset (11
 minutes of uptime at the end of the long one). No position or height is
 recorded here.
 
-**Cause 1, the flush order (kernel, [linux-omamobile#150](https://github.com/derekross/linux-omamobile/pull/150)).**
+**Cause 1, the flush order (kernel, [linux-omamobile#150](https://github.com/omamobile/linux-omamobile/pull/150)).**
 `s3c64xx_flush_fifo()` cleared PACKET_CNT, and with it PACKET_CNT_EN, while
 RXCH_ON was still set. For that one write the controller received with no
 packet count and ran SCK freely, and with automatic chip select the slave
@@ -974,7 +974,7 @@ their CRC. Google's driver turns the channels off first; linux-omamobile#150 doe
 Found by comparing Google's and mainline's transfer paths register write by
 register write, after the sweep below had shown the slip per transfer.
 
-**Cause 2, the pins: withdrawn ([linux-omamobile#151](https://github.com/derekross/linux-omamobile/pull/151), closed 2026-10-31).**
+**Cause 2, the pins: withdrawn ([linux-omamobile#151](https://github.com/omamobile/linux-omamobile/pull/151), closed 2026-10-31).**
 SPI21 has no pinctrl, so the bus runs on the bootloader's pin state, read
 from PERIC1's pin registers on the palmtop: gpp22-0..3 in function 2 at
 drive 0, gpp22-2 (data in) pulled down. Raising the drive to 3 (as gpp21,
@@ -1164,7 +1164,7 @@ switch the gate on and off about twice a second each way. With the clock
 held on by a bring-up module (`tegu-gpio-pclk-hold.ko`), two 600 s
 sessions ran 1325 and 1326 link cycles with no reset (550 of 557 and 558
 of 564 fixed). Then the same change in the kernel
-(<https://github.com/derekross/linux-omamobile/pull/172>: the gate
+(<https://github.com/omamobile/linux-omamobile/pull/172>: the gate
 marked `CLK_IS_CRITICAL`, built into the daily kernel's tree, Image
 `7f3674d21e92d758`, the release unchanged) with the palmtop's own daily
 modem modules and nothing held by hand: two more 600 s sessions, 1335 and
@@ -1178,7 +1178,7 @@ left to cycle: the modem started by hand (`omamobile-tegu-modem-up
 --gnss`), Location turned on (`omamobile-gnss on`) and a client connected
 for 600 or 1800 s, so `omamobile-gnss-nmea.socket` started
 `omamobile-gnss.service` from omamobile-gnss 0.2.5
-(<https://github.com/derekross/omamobile/pull/114>), whose 9a branch
+(<https://github.com/omamobile/omamobile/pull/114>), whose 9a branch
 runs the gnss-slsi profile and never writes cpif's `keep_link_up`. That is
 `HOLD=0` in the bring-up scripts' terms; neither `tegu-gnss-session` nor
 the hand units in `bringup/location/` were on the palmtop then. The clock
@@ -1244,7 +1244,7 @@ still starts by hand
 ([`bringup/tegu-gnss-session`](bringup/tegu-gnss-session), which starts the
 modem and runs the HAL for a set time, the link cycling unless `HOLD=1`;
 once per boot), or through Omarchy's Location switch: omamobile-gnss 0.2.5
-(<https://github.com/derekross/omamobile/pull/114>) with the modem
+(<https://github.com/omamobile/omamobile/pull/114>) with the modem
 started by hand first, as in the fixed-kernel sessions, or the hand
 units in [`bringup/location/`](bringup/location): two drop-ins that make
 `omamobile-gnss.service` run the 9a's stack instead of the 7 Pro's chip
@@ -1272,7 +1272,7 @@ any GeoClue client can start a session. Before the PERIC0 clock fix
 could repeat at every boot; with the fix, a 30-minute session ran clean,
 but the fix isn't merged yet. The daily boot doesn't mask these units, so
 the safety net is the removal step below. omamobile-gnss 0.2.5's hang
-marker (<https://github.com/derekross/omamobile/pull/114>) doesn't
+marker (<https://github.com/omamobile/omamobile/pull/114>) doesn't
 cover this path: the drop-ins replace the package's start with
 `tegu-gnss-start`, which writes no marker.
 Install the drop-ins only for an attended session:
@@ -1563,7 +1563,7 @@ so the release doesn't tell the builds apart: the 10-28 runs had the earlier
 modules, the set-config from linux-omamobile#100 and no NFC mode; the
 runs with the fix below had `drivers/nfc/nxp-nci/core.c` blob
 `77fc35b61da5`, the head of
-[linux-omamobile#131](https://github.com/derekross/linux-omamobile/pull/131)).
+[linux-omamobile#131](https://github.com/omamobile/linux-omamobile/pull/131)).
 First the power-off hook, reworked to stop the poll loop, power the adapter
 off, check `Powered` and log each step, woke 1 of 1 (unattended, RTC +60 s,
 the modem not started; the log read `polling=false powered=false` before the
@@ -1573,7 +1573,7 @@ and 95 s, the suspend at 100 s), and it failed the same way after a plain
 power off and on with no sleep: init got as far as the ST54L's proprietary
 `ntf 0x107`, then the first command about 2 s later got no ACK and the poll
 start timed out. The one-variable comparison, with no sleep at all
-([#132](https://github.com/derekross/omamobile/issues/132)): each driver
+([#132](https://github.com/omamobile/omamobile/issues/132)): each driver
 variant powered the adapter on through neard and started polling after a set
 delay.
 
@@ -1582,7 +1582,7 @@ delay.
 | the boot's modules | polls | NACK, no poll | NACK, no poll | NACK, no poll |
 | A: no ST54L set-config | polls | NACK | NACK | NACK |
 | B: 5 quick retries, 2 ms apart | polls | NACK (retries end in -6) | NACK | NACK |
-| C: candidate [linux-omamobile#128](https://github.com/derekross/linux-omamobile/pull/128) | polls | no poll | NACK | no poll |
+| C: candidate [linux-omamobile#128](https://github.com/omamobile/linux-omamobile/pull/128) | polls | no poll | NACK | no poll |
 
 So from about 3 s of idle the first command gets no ACK, with and without the
 set-config and with and without quick retries (B logged "5 quick retries,
@@ -1592,7 +1592,7 @@ initializes it again, and nxp-nci never did. Without that step the
 controller goes silent on I2C about 2-3 s after init whenever it isn't
 discovering; with discovery running it never gets there, which is why it read
 cards on 10-27 and 10-28 and why it looked sleep-related. The fix is
-[linux-omamobile#131](https://github.com/derekross/linux-omamobile/pull/131)
+[linux-omamobile#131](https://github.com/omamobile/linux-omamobile/pull/131)
 (now the palmtop's boot NFC driver). With it the palmtop polls after 3 s to
 3 minutes of idle, and polled after two RTC-woken s2idle cycles, one with the
 power-off hook and one without it, all with no NACK. Whether the poll loop
@@ -1756,7 +1756,7 @@ was 0.3.37, without #817's reconnect, so the night can't say whether the
 internet bearer was dropped and not set up again, as on the 7 Pro (#817).
 Beside it, the Wi-Fi night below ended with `rmnet0` answering 5 of 5.
 From 2026-11-15 the owner's palmtop runs these under the maintainer's
-decision in [#809](https://github.com/derekross/omamobile/issues/809),
+decision in [#809](https://github.com/omamobile/omamobile/issues/809),
 whose terms, as AGENTS.md has them, are: W4HO-ham's modem-up sleep series
 may run unattended, a new kernel's first among them, on the charger
 (`modem-sleep-series.sh` refuses and stops off it); every boot that had a
@@ -2252,7 +2252,7 @@ power: as cheetah's GNSS-PLAN section 7, adapted to gps.cfg's keys.
 GNSS and the modem run only on the owner's kernel: the link driver
 (`tegu-pcie0-cp.ko`) and cpif are out-of-tree modules built against it.
 The gs201 versions of both are in review as
-<https://github.com/derekross/linux-omamobile/pull/144> (the 7 Pro's
+<https://github.com/omamobile/linux-omamobile/pull/144> (the 7 Pro's
 curated modem stack, `pcie-gs201-cp.c` and `drivers/soc/google/cpif`), and
 the 9a's link driver began as a copy of that controller, so the 9a goes in
 as a second compatible of the same driver, stacked on #144, not as a new
@@ -2284,7 +2284,7 @@ into `zumapro.dtsi` and `zumapro-tegu.dts`, and the binding extended.
 The PERIC0 clock fix (#172) goes in first. Test: a published-style kernel
 from #144 plus this, cpif built in-tree, then the G3 session runbook.
 The driver and binding are drafted as
-<https://github.com/derekross/linux-omamobile/pull/173> (stacked on
+<https://github.com/omamobile/linux-omamobile/pull/173> (stacked on
 #144, `W=1` and checkpatch clean, not booted yet); the DT nodes follow once
 #144 is on `omamobile`, whose zumapro board DT the stack's base lacks.
 
@@ -2326,7 +2326,7 @@ Preconditions, as SLEEP-PLAN's:
 - **Slot B.** Stop if slot B isn't marked successful; this runbook doesn't
   mark it (marking is a `devinfo` write, on hold on the 9a: AGENTS.md,
   "Pixel 9a: a fallback to slot A costs the Linux root", from
-  <https://github.com/derekross/omamobile/pull/125>). An unmarked B
+  <https://github.com/omamobile/omamobile/pull/125>). An unmarked B
   burns an ABL retry on every boot, and a reboot cycle, a power-off round
   or a hang each count as one; at zero, ABL boots stock on slot A and the
   Linux root is gone.
@@ -2343,9 +2343,9 @@ Preconditions, as SLEEP-PLAN's:
 | --- | --- | --- |
 | Modem to ONLINE | `omamobile-tegu-modem-up` from `omamobile-device-tegu` (#372; before it, a bring-up copy in `/usr/local/bin`): once per boot, refuses a second start and a boot that finds the latch, arms the sleep inhibitor `omamobile-tegu-modem-nosleep`; `omamobile-tegu-modem-boot` runs it at boot when enabled (TELEPHONY-PLAN 2.7) | the start is this script, not `omamobile-modem.service`, which is `masked-runtime` on the palmtop; the transient unit's ExecStop (the profile's stop, which powers the CP off) runs at shutdown, so the way to stop the modem is an attended reboot, never a stop by hand |
 | NV safety | `pacman -Q` says `omamobile-modem` 0.1.4, but the profile files under `/usr/lib/omamobile-vendor` were copied by hand from newer trees (the 27th GNSS try ran 0.1.9's watcher; 0.1.4 predates the 9a's chroot support), so `pacman -Qkk omamobile-modem` is not clean; `/etc/omamobile/modem-nv.sha256` from the 2026-10-28 backup; the profile's `check` runs inside the start script | the NV checks live in that profile, so SIM-1 installs the package from main for real and records the version and the profile's sha256; a stock boot since 2026-10-28 would make `check` refuse; then a fresh read-only backup and a new checksum file come first (AGENTS.md §1) |
-| The RIL | `omamobile-modem-sit` 0.3.3 installed 2026-10-29 (SIM-1), both units disabled; 0.3.4 (<https://github.com/derekross/omamobile/pull/156>) reads the CP state on one open file | 0.3.3's watcher opens and closes the boot device about thirty times a minute, and that cycles the CP link on the 9a (the 10-29 hangs); the run uses 0.3.4 (SIM-1). Its unit `Requires=omamobile-modem.service`, which is masked here, so `systemctl start omamobile-sitd` would fail until SIM-2's unit copy removes that requirement (done 2026-10-29) |
+| The RIL | `omamobile-modem-sit` 0.3.3 installed 2026-10-29 (SIM-1), both units disabled; 0.3.4 (<https://github.com/omamobile/omamobile/pull/156>) reads the CP state on one open file | 0.3.3's watcher opens and closes the boot device about thirty times a minute, and that cycles the CP link on the 9a (the 10-29 hangs); the run uses 0.3.4 (SIM-1). Its unit `Requires=omamobile-modem.service`, which is masked here, so `systemctl start omamobile-sitd` would fail until SIM-2's unit copy removes that requirement (done 2026-10-29) |
 | The bridge for apps | `omamobile-mmd` not installed | not part of this test (T2 follows a passing run) |
-| The link watcher | `omamobile-modem` 0.1.9 (<https://github.com/derekross/omamobile/pull/148>) keeps one open file on the boot device, which retires the old open-and-close watcher that woke the CP link every half second; 0.1.10 (<https://github.com/derekross/omamobile/pull/163>) adds the once-per-boot refusal | with the CP ONLINE the link idles and cycles on its own; on 2026-10-29 the palmtop hung eight times in a morning with the modem up for hours, the early ones tied to the watcher's open and close of the boot device (the console logs end on CPIF's `cp2ap_wakeup` wake toggles; `logs/tegu-review-20261029/hangs/`). The run uses 0.1.10 (SIM-1). Keep the session short (under an hour) and attended; `cpif-keep-link.ko` (G3-L1 step 1, untested) is the candidate fix, not part of this run |
+| The link watcher | `omamobile-modem` 0.1.9 (<https://github.com/omamobile/omamobile/pull/148>) keeps one open file on the boot device, which retires the old open-and-close watcher that woke the CP link every half second; 0.1.10 (<https://github.com/omamobile/omamobile/pull/163>) adds the once-per-boot refusal | with the CP ONLINE the link idles and cycles on its own; on 2026-10-29 the palmtop hung eight times in a morning with the modem up for hours, the early ones tied to the watcher's open and close of the boot device (the console logs end on CPIF's `cp2ap_wakeup` wake toggles; `logs/tegu-review-20261029/hangs/`). The run uses 0.1.10 (SIM-1). Keep the session short (under an hour) and attended; `cpif-keep-link.ko` (G3-L1 step 1, untested) is the candidate fix, not part of this run |
 | Call audio | the AoC card is `google,tegu-aoc-snd-card` with its EP PCMs, but `omamobile-speaker-protection` is inactive and the amplifiers are TAS2572, which `voice_audio.py`'s earpiece checks (CS35L41 controls) don't know | **no audio routing exists on the 9a: calls are not part of this test.** `[audio] card = none` stays; a signalling-only call (cheetah's S10) is a later, separate step |
 | Suspend | unqualified with the modem on (section "Suspend with the modem on"); the start script's inhibitor blocks `systemctl suspend` for the boot. On a test kernel with linux-omamobile#232 and the sleep guard on for zumapro, 299 of 300 sleeps were entered and woke with the phone service kept (2026-11-13; Wi-Fi connected, mobile data checked at the end) | charger in for the whole test |
 | Identifiers | the ICCID (printed on the card), IMSI, IMEI, phone number, the carrier's name, its APN, IP addresses and message text never go into the repository, a log excerpt or a screenshot | sitd logs states and codes only; before quoting a log: `grep -nE '[0-9]{7,}|\+[0-9]|[0-9a-f]{2}(:[0-9a-f]{2}){5}|@' logs/<file>` must show nothing you would quote |

@@ -1,0 +1,10 @@
+# Changes to these paths need the project owner's review, whoever merges them
+# (the branch rule "require code owner review"). They are what signs, builds,
+# publishes and releases the project, the storage guard, and this file.
+/.github/                     @derekross
+/packages/omamobile-keyring/  @derekross
+/tools/repo-*                 @derekross
+/tools/release*               @derekross
+/tools/build-packages         @derekross
+/tools/publish-kernel         @derekross
+/initramfs/init               @derekross

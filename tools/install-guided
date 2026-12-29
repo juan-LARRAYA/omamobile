@@ -588,7 +588,7 @@ missing_programs() {
   elif [[ $family == debian ]]; then
     ((${#deb_pkgs[@]} == 0)) || lines+=("Install them with:" "    sudo apt install ${deb_pkgs[*]}")
     ((${#none[@]} == 0)) || lines+=("We know of no Debian or Ubuntu package with ${none[*]}: ask in an issue," \
-      "https://github.com/derekross/omamobile/issues")
+      "https://github.com/omamobile/omamobile/issues")
   else
     lines+=("Install the packages above with your system's package manager.")
   fi
@@ -918,7 +918,7 @@ phone_checks() {
         "or slot B). Omamobile is written to the copy the phone runs from, so the" \
         "installer goes on only when it knows which one that is." \
         "It stops here, and running it again will stop here again." \
-        "Please open an issue: https://github.com/derekross/omamobile/issues"
+        "Please open an issue: https://github.com/omamobile/omamobile/issues"
     [[ " $ACTIVE_SLOTS " == *" $slot "* ]] ||
       stop_final "This phone is running from its system copy on slot ${slot^^}, and this release of" \
         "Omamobile installs only on slot ${ACTIVE_SLOTS^^} for now: installing on slot ${slot^^} is" \
@@ -927,7 +927,7 @@ phone_checks() {
         "Don't switch the phone to the other copy to get past this: that starts a" \
         "bootloader whose version nobody has read, and can leave the phone unable to" \
         "start. Wait for a release that installs on slot ${slot^^}, or ask in an issue:" \
-        "https://github.com/derekross/omamobile/issues"
+        "https://github.com/omamobile/omamobile/issues"
     return 0
   fi
   # Slot B is refused below, so a phone that doesn't say which slot it runs
@@ -938,7 +938,7 @@ phone_checks() {
       "or slot B). Omamobile is written to slot B, and the installer goes on only" \
       "when it knows that Android runs from slot A." \
       "It stops here, and running it again will stop here again." \
-      "Please open an issue: https://github.com/derekross/omamobile/issues"
+      "Please open an issue: https://github.com/omamobile/omamobile/issues"
   if [[ $slot == b ]] && ! has_pass --reinstall && ((judging_locked)); then
     # The way back to slot A needs the unlock, and the unlock erases the
     # phone: "leave it locked" would be untrue here (decided 2026-11-12)
@@ -1031,7 +1031,7 @@ slots_check() {
       "two are the same. Don't write a bootloader by hand: a wrong one can leave the" \
       "phone unable to start. Ask in an issue, and we will find the safe way for this" \
       "phone together with you:" \
-      "https://github.com/derekross/omamobile/issues"
+      "https://github.com/omamobile/omamobile/issues"
   fi
   if said=$(pass_value --bootloader-slots-match); then
     [[ $said != "$bl" ]] || return 0
@@ -1046,7 +1046,7 @@ slots_check() {
       "differ, and Omamobile can't be installed on this phone as it is. Don't" \
       "write a bootloader by hand: a wrong one can leave the phone unable to start." \
       "Ask in an issue, and we will find the safe way for this phone together with you:" \
-      "https://github.com/derekross/omamobile/issues"
+      "https://github.com/omamobile/omamobile/issues"
   fi
   if slot_probe_allowed; then
     slot_probe_ask "$bl"
@@ -1064,7 +1064,7 @@ slots_check() {
     "What you can do safely:" \
     "- wait for the next release of Omamobile and install that; or" \
     "- ask in an issue, and we will read the other copy's version together with you:" \
-    "  https://github.com/derekross/omamobile/issues" \
+    "  https://github.com/omamobile/omamobile/issues" \
     "Don't tell the installer a version that nobody has read from this phone: if the" \
     "two copies differ, the phone may not start from slot B."
 }
@@ -1152,7 +1152,7 @@ images_fit() {
       stop_final "The phone doesn't tell the size of one of the areas Omamobile is written" \
         "to (${p}_$slot), so the installer can't check that this download fits this phone." \
         "It stops here, and running it again will stop here again." \
-        "Please open an issue: https://github.com/derekross/omamobile/issues"
+        "Please open an issue: https://github.com/omamobile/omamobile/issues"
     psize=$((psize)) isize=$(stat -c %s "$dir/$p.img") avb=""
     for e in ${D[AVB_FOOTERS]:-}; do
       [[ $e =~ ^([a-z_]+):(0x[0-9a-f]{1,10}|[1-9][0-9]{0,11})$ && ${BASH_REMATCH[1]} == "$p" ]] || continue
@@ -1162,7 +1162,7 @@ images_fit() {
       stop_final "This download doesn't fit this phone. One of its files, $p.img, is $isize bytes" \
         "${avb:+(made for an area of exactly $avb bytes), }and the area it is written to on this phone (${p}_$slot) is $psize bytes." \
         "The installer stops here, and running it again will stop here again." \
-        "Please open an issue: https://github.com/derekross/omamobile/issues"
+        "Please open an issue: https://github.com/omamobile/omamobile/issues"
     fi
   done
 }
@@ -1203,7 +1203,11 @@ step_warning() {
     "   phone:" \
     "   $device_page" \
     "" \
-    "${way_back[@]}"
+    "${way_back[@]}" \
+    "" \
+    "4. What you keep on it is not encrypted yet, and the bootloader stays" \
+    "   unlocked. The lock screen doesn't protect a lost or stolen phone:" \
+    "   someone who has it and a computer can read or change what is on it."
   printf '\n'
   ask "    Type yes to go on, or press Enter to stop: "
   [[ $REPLY == yes ]] || stop "Not accepted, so the install stops here."
@@ -1270,7 +1274,7 @@ find_build() {
       "two say which of Google's builds its Android is, so without them the installer" \
       "can't tell whether this release was tested with this phone's Android." \
       "It stops here, and running it again will stop here again." \
-      "Please open an issue: https://github.com/derekross/omamobile/issues"
+      "Please open an issue: https://github.com/omamobile/omamobile/issues"
   out=$(index_tool match --index "$index" --codename "$CODENAME" --bootloader "$bl" --baseband "$bb") ||
     die "reading the build index failed"
   B=()
@@ -1307,7 +1311,7 @@ find_build() {
       "so the installer would stop for that instead, and an Android update cannot be"
       "undone. Wait until a release of Omamobile has been tested with this"
       "phone's build, or ask for that in an issue:"
-      "https://github.com/derekross/omamobile/issues")
+      "https://github.com/omamobile/omamobile/issues")
   fi
   if [[ -n ${B[newest]:-} ]]; then
     update_no=("Don't update Android to get past this. Android's own updater offers only Google's"
@@ -1349,13 +1353,13 @@ find_build() {
         "is no tested build that an update could bring this phone to, and an Android" \
         "update cannot be undone." \
         "Wait until a release of Omamobile has been tested with build ${B[build]}," \
-        "or ask for that in an issue: https://github.com/derekross/omamobile/issues" \
+        "or ask for that in an issue: https://github.com/omamobile/omamobile/issues" \
         "Running this again will stop here again until then."
     else
       stop_final "${not_tested[@]}" "${update_no[@]}" \
         "Wait until a release of Omamobile has been tested with build ${B[build]}" \
         "or with the newest one, or ask for that in an issue:" \
-        "https://github.com/derekross/omamobile/issues" \
+        "https://github.com/omamobile/omamobile/issues" \
         "Running this again will stop here again until then."
     fi
   else
@@ -1365,12 +1369,12 @@ find_build() {
     if [[ ${B[newest_tested]:-} == true && -n ${B[newest]:-} ]]; then
       stop "${unknown[@]}" "${update_yes[@]}" \
         "If Android says it is up to date, open an issue so that this phone's build can" \
-        "be added: https://github.com/derekross/omamobile/issues"
+        "be added: https://github.com/omamobile/omamobile/issues"
     else
       stop_final "${unknown[@]}" "${update_no[@]}" \
         "Wait until a release of Omamobile has been tested with the newest build, or" \
         "open an issue so that this phone's build can be added:" \
-        "https://github.com/derekross/omamobile/issues" \
+        "https://github.com/omamobile/omamobile/issues" \
         "Running this again will stop here again until then."
     fi
   fi
@@ -1531,7 +1535,7 @@ fetch_factory() {
       "${B[zip]}, so the installer stopped reading and removed" \
       "what it had. Nothing of it was used." \
       "Run this command again to try once more. If it happens again, the list or the" \
-      "download is wrong: open an issue, https://github.com/derekross/omamobile/issues" \
+      "download is wrong: open an issue, https://github.com/omamobile/omamobile/issues" \
       "You can also save the file yourself from Google's page (${B[page]})" \
       "into your Downloads folder: the installer finds it there, checked the same way."
   fi
@@ -1551,7 +1555,7 @@ fetch_factory() {
       "    downloaded: $sum" \
       "It has been removed, and nothing of it was used." \
       "Run this command again to download it again. If it differs again, the list or" \
-      "the download is wrong: open an issue, https://github.com/derekross/omamobile/issues" \
+      "the download is wrong: open an issue, https://github.com/omamobile/omamobile/issues" \
       "You can also save the file yourself from Google's page (${B[page]})" \
       "into your Downloads folder: the installer finds it there, checked the same way."
   fi
@@ -1908,7 +1912,7 @@ written_phone() {
     stop_final "The phone that answers over the USB cable doesn't tell its serial number, so" \
       "the installer can't be sure it is the phone it wrote, and it won't back up," \
       "change or restart a phone it can't be sure of. Nothing was read from it but" \
-      "that. Please open an issue: https://github.com/derekross/omamobile/issues"
+      "that. Please open an issue: https://github.com/omamobile/omamobile/issues"
   [[ $id == "${S[phone]}" ]] ||
     stop "The phone that answers over the USB cable is not the phone this install" \
       "wrote. It was asked which phone it is, and nothing else: nothing was copied" \
@@ -2017,7 +2021,7 @@ step_first_start() {
         "first): \"nmcli device\" shows which connection each link uses." \
         "If the phone's screen is dark or stuck: $keys_restart." \
         "If it still doesn't finish, ask in an issue:" \
-        "https://github.com/derekross/omamobile/issues"
+        "https://github.com/omamobile/omamobile/issues"
     sleep "$poll"
     mins=$(((SECONDS - began) / 60))
     ((mins <= said)) || { said=$mins; note "still waiting ($mins min)"; }
@@ -2255,7 +2259,7 @@ PY
       "It is made to name no phone (no serial number, IMEI or Wi-Fi name), but its" \
       "\"new dmesg errors\" row quotes the phone's own system messages: read that row" \
       "before you post the file anywhere public. To ask for help, open an issue and" \
-      "attach it: https://github.com/derekross/omamobile/issues" \
+      "attach it: https://github.com/omamobile/omamobile/issues" \
       "Never attach the radio backup, or this install's record ($state_file)." \
       "Running this command again checks the phone again, and changes nothing else."
   fi

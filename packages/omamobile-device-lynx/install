@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 # Stage omamobile-device-lynx into DESTDIR. Never activates anything: the
 # boot-success unit is enabled by a vendor wants link, as on the Pixel 7 Pro.
-# Nothing starts the radio, the charger, or a camera; the Bluetooth address
-# unit runs only when udev sees the controller.
+# The AoC starts at boot only through its hang-safe guard, and only when the
+# DTB enables it. Nothing starts the radio, the charger, or a camera; the
+# Bluetooth address unit runs only when udev sees the controller.
 #   ./install DESTDIR [BUILDDIR]
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
@@ -41,9 +42,22 @@ install -Dm644 vendor/tmpfiles.d/omamobile-lynx-sleep.conf \
   "$destination/usr/lib/tmpfiles.d/omamobile-lynx-sleep.conf"
 install -Dm644 vendor/NetworkManager/conf.d/10-omamobile-usb.conf \
   "$destination/usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf"
-for conf in omamobile-display.conf omamobile-max77759.conf omamobile-charger.conf; do
+install -Dm755 bin/omamobile-aoc-start "$destination/usr/bin/omamobile-aoc-start"
+install -Dm644 vendor/systemd/system/omamobile-aoc.service \
+  "$destination/usr/lib/systemd/system/omamobile-aoc.service"
+ln -sfn ../omamobile-aoc.service \
+  "$destination/usr/lib/systemd/system/multi-user.target.wants/omamobile-aoc.service"
+for conf in omamobile-aoc.conf omamobile-fingerprint.conf omamobile-display.conf omamobile-max77759.conf omamobile-charger.conf omamobile-modem.conf omamobile-cpif.conf; do
   install -Dm644 "vendor/modprobe.d/$conf" "$destination/usr/lib/modprobe.d/$conf"
 done
+for conf in 10-device-modem.conf 20-cp-online.conf; do
+  install -Dm644 "vendor/systemd/system/omamobile-sitd.service.d/$conf" \
+    "$destination/usr/lib/systemd/system/omamobile-sitd.service.d/$conf"
+done
+install -Dm644 vendor/systemd/system/omamobile-sit-data.service.d/20-cp-online.conf \
+  "$destination/usr/lib/systemd/system/omamobile-sit-data.service.d/20-cp-online.conf"
+install -Dm644 vendor/omamobile/modem-sit.conf.d/50-lynx.conf \
+  "$destination/usr/lib/omamobile/modem-sit.conf.d/50-lynx.conf"
 install -Dm755 bin/omamobile-lynx-display-start \
   "$destination/usr/bin/omamobile-lynx-display-start"
 install -Dm644 vendor/systemd/system/omamobile-lynx-display.service \

@@ -381,8 +381,16 @@ Item {
 
   // ---------------------------------------------------------------- actions
 
+  // The current connect, pair or disconnect was sent to the helper, which will
+  // report its result. One tapped before the helper was ready, or whose helper
+  // has gone, is the panel's own to finish.
+  property bool actionViaHelper: false
+  onHelperReadyChanged: if (!helperReady) actionViaHelper = false
+
   function runAction(kind, address) {
     if (actionKind !== "") return false
+    actionViaHelper = helperReady
+    fallbackConnectSent = false
     actionKind = kind
     actionAddress = address
     failureAddress = ""
@@ -417,8 +425,10 @@ Item {
     if (actionKind === "forget" && (!device || !(device.paired || device.bonded))) return finishAction()
     if (!device) return
     if (actionKind === "disconnect" && !device.connected) finishAction()
-    else if (!helperReady && actionKind === "connect" && device.connected) finishAction()
-    else if (!helperReady && actionKind === "pair" && (device.paired || device.bonded)) {
+    else if (!actionViaHelper && actionKind === "connect" && device.connected) finishAction()
+    else if (!actionViaHelper && actionKind === "pair" && (device.paired || device.bonded)) {
+      // The helper's agent may have shown a code for it; its result won't come.
+      if (pairing.address !== "") pairing = BluetoothModel.pairingStep(null, { event: "reset" })
       if (!device.trusted) device.trusted = true
       if (device.connected) finishAction()
       else if (!fallbackConnectSent) { fallbackConnectSent = true; device.connect() }
@@ -464,7 +474,6 @@ Item {
     }
     var device = deviceFor(address)
     if (!device) return fail(address, "Device out of range")
-    fallbackConnectSent = false
     device.pair()
   }
 
@@ -484,10 +493,13 @@ Item {
     var device = deviceFor(address)
     if (!device || !runAction("disconnect", address)) return
     // The device is blocked first (the helper does the same), so headphones
-    // that reconnect as soon as they're dropped stay disconnected until a
-    // connect from here lifts the block.
+    // that reconnect as soon as they're dropped stay disconnected.
     if (helperReady) return send({ cmd: "disconnect", address: address })
     device.blocked = true
+    // The block lasts two minutes, as the helper's does, or until a connect from
+    // here, so a device that starts up later (a car) connects again.
+    Quickshell.execDetached(["systemd-run", "--user", "--quiet", "--collect", "--on-active=120",
+                             "bluetoothctl", "unblock", address])
     device.disconnect()
   }
 
@@ -571,7 +583,7 @@ Item {
   // ---------------------------------------------------------------- surface
 
   property real reveal: opened ? 1 : 0
-  Behavior on reveal { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+  Behavior on reveal { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
 
   PanelWindow {
     id: window

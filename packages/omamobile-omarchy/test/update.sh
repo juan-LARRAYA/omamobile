@@ -45,6 +45,7 @@ cat >"$fake/systemd-run" <<EOF
 #!/bin/bash
 echo "systemd-run \$*" >>"$calls"
 while [[ \$1 != -- ]]; do shift; done; shift
+if [[ -e "$t/steal" ]]; then flock "$XDG_RUNTIME_DIR/omamobile-update/run.lock" sleep 12 >/dev/null 2>&1 & sleep 0.5; fi
 setsid "\$@" </dev/null >"$t/unit.out" 2>&1 &
 EOF
 printf '#!/bin/bash\nexit 3\n' >"$fake/systemctl"
@@ -76,6 +77,7 @@ omarchy-snapshot create; echo "snapshot rc \$?" >>"$calls"
 echo -e "\e[32m\nUpdate system packages\e[0m"
 printf 'downloading 10%%\rdownloading 50%%\rdownloading 100%%\n'
 sudo env OMARCHY_UPDATE_PACMAN=1 pacman -Syu --noconfirm || exit 1
+while [[ -e "$t/hold" ]]; do sleep 0.1; done
 omarchy-migrate
 omarchy-update-aur-pkgs
 omarchy-update-orphan-pkgs
@@ -219,6 +221,13 @@ echo Device >"$t/power/aa-controller-battery/scope"
 echo 100 >"$t/power/aa-controller-battery/capacity"; echo Full >"$t/power/aa-controller-battery/status"
 out=$(python3 -I "$U" check --json --offline)
 ok "battery 20% with a full controller paired: still blocked" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d[\"battery\"][\"percent\"] == 20 and not d[\"battery\"][\"charging\"] and not d[\"battery_ok\"]" "$out"'
+# A USB-C source on a kernel with TCPM and no charger driver: the port's
+# tcpm-source-psy is online, nothing charges. Still blocked.
+battery 20 Discharging 0
+mkdir -p "$t/power/tcpm-source-psy-2-0025"
+echo USB >"$t/power/tcpm-source-psy-2-0025/type"; echo 1 >"$t/power/tcpm-source-psy-2-0025/online"
+out=$(python3 -I "$U" check --json --offline)
+ok "battery 20%, only TCPM's port supply online: still blocked" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert not d[\"battery\"][\"charging\"] and not d[\"battery_ok\"]" "$out"'
 battery 20 Discharging 1
 out=$(python3 -I "$U" check --json --offline)
 ok "battery 20%, charger in: fine" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d[\"battery_ok\"] and d[\"battery\"][\"charging\"]" "$out"'
@@ -285,6 +294,7 @@ rc=0; out=$(python3 -I "$U" check --json) || rc=$?
 ok "empty channel: check is ok (exit 0), no blocker, nothing to update, and says so" '[[ $rc == 0 ]] && python3 -c "
 import json,sys; d=json.loads(sys.argv[1])
 assert d[\"ok\"] and d[\"blockers\"] == [] and d[\"update_count\"] == 0 and d[\"updates\"] == [], d
+assert d[\"checked\"] is True, d
 assert d[\"channel\"][\"empty\"] is True and d[\"channel\"][\"name\"] == \"stable\"
 assert \"The stable channel has no updates yet\" in d[\"channel\"][\"note\"], d[\"channel\"]
 " "$out"'
@@ -298,6 +308,14 @@ import json,sys; d=json.loads(sys.argv[1])
 assert not d[\"ok\"] and d[\"channel\"][\"empty\"] is False and d[\"channel\"][\"note\"] == \"\"
 assert any(b.startswith(\"could not check for updates\") and \"404\" in b for b in d[\"blockers\"]), d[\"blockers\"]
 " "$out"'
+rc=0; out=$(python3 -I "$U" check) || rc=$?
+ok "a failed check doesn't say 0 packages to update" '[[ $rc == 1 && $out == *"; updates not checked"* && $out == *"Blocked: could not check for updates"* && $out != *"package(s) to update"* ]]'
+rc=0; out=$(python3 -I "$U" check --json) || rc=$?
+ok "a failed check says so to the sheet" '[[ $rc == 1 ]] && python3 -c "import json,sys; assert json.loads(sys.argv[1])[\"checked\"] is False" "$out"'
+rc=0; out=$(OMAMOBILE_CHECKUPDATES=/nonexistent python3 -I "$U" check) || rc=$?
+ok "nor does a check with no checkupdates to run" '[[ $rc == 1 && $out == *"; updates not checked"* && $out == *"Blocked: checkupdates: "* && $out != *"package(s) to update"* ]]'
+rc=0; out=$(python3 -I "$U" check --offline) || rc=$?
+ok "check --offline doesn't say 0 packages to update" '[[ $out == *"; updates not checked"* && $out != *"package(s) to update"* ]]'
 echo missing >"$t/index-answer"; rm -f "$t/probes"
 printf 'Server = https://mirror.example/omamobile/$arch\n' >"$OMAMOBILE_MIRRORLIST"
 rc=0; out=$(python3 -I "$U" check --json) || rc=$?
@@ -352,7 +370,7 @@ ok "start: the PIN is taken (exit 0, '$out')" '[[ $rc == 0 && $out == started ]]
 ok "start: the run finished" wait_done
 last=$HOME/.local/state/omamobile/update/last.json
 ok "result: ok, with the patch status" 'python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"result\"] == \"ok\", d; assert d[\"patches\"][\"result\"] == \"ok\""'
-ok "the PIN reached sudo -S on stdin, never argv" 'grep -c "^sudo -S -p  -v$" "$calls" >/dev/null && ! grep -c 1234 "$calls" >/dev/null'
+ok "the PIN reached sudo -S on stdin, never argv" 'grep -c "^sudo -S -p  -v$" "$calls" >/dev/null && c=$(<"$calls") && c=${c//"$PKG"/} && c=${c//"$t"/} && [[ $c != *1234* ]]'
 ok "no password file left behind" '[[ ! -e $XDG_RUNTIME_DIR/omamobile-update/auth ]]'
 ok "the unit runs as omamobile-update" 'grep -c -- "--unit=omamobile-update" "$calls" >/dev/null'
 ok "omarchy-update -y, unlogged (script is ours), OMAMOBILE_UPDATE=1" 'grep -c "^omarchy-update -y OMARCHY_UPDATE_LOGGED=1 OMAMOBILE_UPDATE=1" "$calls" >/dev/null'
@@ -389,6 +407,38 @@ ok "reboot-required: the result asks for a restart" 'python3 -c "import json; d=
 ok "restart-*-required services are restarted" 'grep -c "^restart-waybar$" "$calls" >/dev/null'
 rm -f "$HOME/.local/state/omarchy/reboot-required"
 
+# "omarchy update" in a terminal while the sheet's update is going on
+rm -f "$t/sudo-ok"; : >"$calls"; touch "$t/hold"
+printf '1234\n' | python3 -I "$U" start >/dev/null
+for _ in $(seq 100); do grep -c "^pacman -Syu" "$calls" >/dev/null && break; sleep 0.1; done
+run=$XDG_RUNTIME_DIR/omamobile-update
+echo kept >"$run/held"
+files() { (cd "$run" && cat state pid held; cat "$last"; stat -c %i "$last"; head -c 40 "${last%/*}/update.log") | sha256sum; }
+before=$(files)
+rc=0; out=$(timeout 10 python3 -I "$U" run </dev/null 2>&1) || rc=$?
+ok "a second run: refused (exit $rc, '$out')" '[[ $rc == 4 && $out == *"already running"* ]]'
+ok "a second run: the first one's files are untouched" '[[ $(files) == "$before" && -s ${last%/*}/update.log ]]'
+ok "a second run: status still says running" 'python3 -I "$U" status --json | python3 -c "import json,sys; assert json.load(sys.stdin)[\"running\"]"'
+rm -f "$run/held" "$t/hold"; wait_done
+ok "a second run: the first one finishes ok" 'python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"result\"] == \"ok\", d" && [[ $(grep -c "^omarchy-update -y" "$calls") == 1 ]]'
+# A run in a terminal that gets in just before the sheet's own
+rm -f "$t/sudo-ok"; touch "$t/steal"; SECONDS=0
+rc=0; out=$(printf '1234\n' | timeout 30 python3 -I "$U" start) || rc=$?
+ok "a terminal's run was faster: the sheet hears it at once (exit $rc, '$out', $SECONDS s)" '[[ $rc == 4 && $out == running ]]'
+rm -f "$t/steal"; flock "$run/run.lock" true
+# The lock goes with its run when that one is killed: no child keeps it
+rm -f "$t/sudo-ok"; : >"$calls"; touch "$t/hold"
+printf '1234\n' | python3 -I "$U" start >/dev/null
+for _ in $(seq 100); do grep -c "^pacman -Syu" "$calls" >/dev/null && break; sleep 0.1; done
+ok "a run holds the lock" '! flock -n "$run/run.lock" true'
+kill -9 "$(<"$run/pid")"; sleep 0.3
+ok "a killed run: the lock is free" 'flock -n "$run/run.lock" true'
+# In a container whose PID 1 reaps nothing the killed run stays a zombie, which
+# still counts as a live pid; systemd reaps it on a phone
+echo done >"$run/state"
+rm -f "$t/hold"
+for _ in $(seq 100); do pgrep -f "$run/auth" >/dev/null || break; sleep 0.1; done
+
 # Patches failed after the update: reported as such
 echo '{"result": "failed", "failed": {"patch": "0003-x.patch"}, "log": "/var/log/omamobile/omarchy-patches.log"}' >"$t/patch-status.json"
 rm -f "$t/sudo-ok"
@@ -396,15 +446,50 @@ printf '1234\n' | python3 -I "$U" start >/dev/null; wait_done
 ok "patches failed: result patches-failed, with the log" 'python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"result\"] == \"patches-failed\" and \"omarchy-patches.log\" in d[\"message\"]"'
 echo '{"result": "ok"}' >"$t/patch-status.json"
 
-# Omarchy's update failing
+# Omarchy's update failing: check reports it until a run gets through
+unfinished() { python3 -I "$U" check --json --offline | python3 -c "import json,sys; print(json.load(sys.stdin)['unfinished'])"; }
+ok "a finished update leaves nothing unfinished" '[[ $(unfinished) == False ]]'
+rm -f "$t/sudo-ok"
+printf '1234\n' | FAKE_UPDATE_RC=1 python3 -I "$U" start >/dev/null; wait_done
+ok "a failing update: check says it is unfinished" '[[ $(unfinished) == True ]]'
+rm -f "$t/sudo-ok"
+printf '9999\n' | python3 -I "$U" start >/dev/null; wait_done
+ok "a wrong PIN doesn't clear it" '[[ $(unfinished) == True ]]'
+# The kernel went to slot B during the run that stopped
+printf '{"result": "written", "release": "7.9.9-test", "kernel_changed": true, "time": %s, "message": ""}\n' "$(date +%s)" >"$t/boot-unfinished.json"
+sleep 1.1
+rm -f "$t/sudo-ok"
+printf '1234\n' | OMAMOBILE_BOOT_UPDATE_STATUS=$t/boot-unfinished.json python3 -I "$U" start >/dev/null; wait_done
+ok "the next update that gets through clears it" '[[ $(unfinished) == False ]]'
+ok "and asks for the restart the first one needed" 'python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"needs_reboot\"] and \"7.9.9-test\" in d[\"reasons\"][0], d"'
+rm -f "$t/sudo-ok"
+printf '9999\n' | python3 -I "$U" start >/dev/null; wait_done
+ok "a wrong PIN alone leaves nothing unfinished" '[[ $(unfinished) == False ]]'
 rm -f "$t/sudo-ok"
 printf '1234\n' | FAKE_UPDATE_RC=1 python3 -I "$U" start >/dev/null; wait_done
 ok "a failing update: result failed with the log path" 'python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"result\"] == \"failed\" and d[\"log\"] in d[\"message\"]"'
 
+# A run that was killed: status writes the result it could not
+run=$XDG_RUNTIME_DIR/omamobile-update
+sleep 60 & victim=$!
+echo "$victim" >"$run/pid"; echo running >"$run/state"; printf 'step\tUpdate system packages\n' >"$run/events"
+st=$(python3 -I "$U" status --json)
+ok "a live run: status says running and writes no result" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d[\"running\"] and d[\"last\"][\"result\"] == \"failed\"" "$st" && ! grep -c "^result" "$run/events" >/dev/null'
+kill "$victim"; wait "$victim" 2>/dev/null || true
+st=$(python3 -I "$U" status --json)
+ok "a dead run: status reports it as interrupted, unseen" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert not d[\"running\"] and d[\"unseen\"] and d[\"last\"][\"result\"] == \"interrupted\"" "$st"'
+ok "a dead run: the sheet's events get the result" '[[ $(grep -c "^result" "$run/events") == 1 && $(tail -1 "$run/events") == "state"*done ]]'
+echo running >"$run/state"; : >"$run/events"
+for _ in 1 2 3; do python3 -I "$U" status --json >"$t/status-$_.json" & pids+=($!); done; wait "${pids[@]}"
+ok "a dead run is reported once" '[[ $(grep -c "^result" "$run/events") == 1 ]]'
+
 # Wrong PIN
 rm -f "$t/sudo-ok"; : >"$calls"
-rc=0; out=$(printf '9999\n' | python3 -I "$U" start) || rc=$?
+printf '#!/bin/bash\nsleep 0.5\nexec "%s" "$@"\n' "$fake/pacman" >"$t/slow-pacman"; chmod +x "$t/slow-pacman"
+rc=0; out=$(printf '9999\n' | OMAMOBILE_PACMAN=$t/slow-pacman python3 -I "$U" start) || rc=$?
+cp "$last" "$t/last-at-return.json"
 ok "wrong PIN: start exits 3" '[[ $rc == 3 && $out == auth-failed ]]'
+ok "wrong PIN: the result is written when start returns" 'python3 -c "import json; d=json.load(open(\"$t/last-at-return.json\")); assert d[\"result\"] == \"auth-failed\""'
 wait_done
 ok "wrong PIN: Omarchy's update never ran" '! grep -c "^omarchy-update" "$calls" >/dev/null'
 ok "wrong PIN: result auth-failed" 'python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"result\"] == \"auth-failed\""'

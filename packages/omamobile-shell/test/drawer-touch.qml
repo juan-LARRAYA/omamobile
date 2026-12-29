@@ -5,6 +5,7 @@
 import QtQuick
 import QtTest
 import Quickshell
+import qs.Commons
 import "launcher"
 
 Item {
@@ -40,6 +41,7 @@ Item {
 
     function init() {
       Quickshell.envVars = ({})
+      Style.reduceMotion = false
       harness.warm = false
       harness.close()
       tryCompare(harness, "progress", 0, 3000)
@@ -301,6 +303,18 @@ Item {
       harness.warm = false
       tryCompare(harness, "drawerVisible", false, 3000, "closing unmaps idle software drawer again")
       Quickshell.envVars = ({})
+    }
+
+    function test_reduce_motion_collapses_settle() {
+      Style.reduceMotion = true
+      try {
+        harness.settleTo(true, 0)
+        compare(harness.progress, 1, "Style.duration(ms) == 0 snaps drawer open immediately")
+        harness.settleTo(false, 0)
+        compare(harness.progress, 0, "Style.duration(ms) == 0 snaps drawer closed immediately")
+      } finally {
+        Style.reduceMotion = false
+      }
     }
   }
 }

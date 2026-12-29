@@ -301,7 +301,8 @@ long-press opens the panel, the back glyph returns to quick settings.
 * **Paired devices**: connected first, then by name, with battery when BlueZ
   has it. **Available devices**: what discovery finds, named devices strongest
   first; address-only devices fold behind "Show N unnamed devices". Discovery
-  runs only while the panel is open; the refresh glyph restarts it.
+  runs only while the panel is open, and a lock closes it (asked every 5
+  seconds); the refresh glyph restarts it.
 * Icons come from the LE appearance, then the class of device, then BlueZ's
   icon name: headphones, speaker, keyboard, mouse, gamepad, phone, computer,
   watch, or a plain Bluetooth glyph.
@@ -931,7 +932,7 @@ back instead; start it further in.
    | Permission sheet (`omamobile.access`) | Closes the request unanswered: nothing is remembered and the app asks again. Only a button allows or refuses for good |
    | Fingerprint setup (`omamobile.fingerprint`) | Its Cancel (stops a running enrollment), or Done after one. Not while polkit asks |
    | Voice settings; the voice bar's check before Ask, and its error (`omamobile.voice`) | Closes; the check's text is discarded, as its Discard |
-   | Home screen (`omamobile.home`), only while it shows with nothing open over it | A sheet goes back one sheet or closes (a widget's unsaved settings are asked about first: Save, or Discard changes), then edit mode ends, then the pages go to the home page |
+   | Home screen (`omamobile.home`), only while it shows with nothing open over it | A sheet goes back one sheet or closes (a widget's unsaved settings are asked about first: Save, or Discard changes; going Home asks as well), then edit mode ends, then the pages go to the home page |
    | A widget's opened screen (`OwlCell.qml`) | Closes, as a tap on its title |
 
 3. **Escape, to whatever has the keyboard focus**: an app, or a shell sheet
@@ -1026,7 +1027,7 @@ history are in [VOICE-PLAN.md](../../../docs/VOICE-PLAN.md).
 * **Settings** (`~/.config/omamobile/voice.json`): the speech model, Power +
   Volume Up, the check before Ask.
 
-IPC: `omarchy-shell shell call omamobile.voice <toggle|start|done|cancel|press|release|keyPress|keyRelease|openSettings|snapshot> ''`.
+IPC: `omarchy-shell shell call omamobile.voice <toggle|start|done|cancel|lock|press|release|keyPress|keyRelease|openSettings|snapshot> ''`.
 
 ## omamobile.access
 

@@ -13,6 +13,11 @@ TestCase {
     property bool editing: false
     property var calls: []
     property var times: []
+    property var probed: ({})
+    QtObject {
+        id: probeProc
+        property bool running: false
+    }
     function record(n) {
         calls = calls.concat([n]);
         times = times.concat([Date.now()]);
@@ -111,6 +116,8 @@ TestCase {
         revealAnimation.stop();
         opened = false;
         editing = false;
+        probed = ({});
+        probeProc.running = false;
         drag.pressed = false;
         sheetFlick.moving = false;
         pager.moving = false;
@@ -191,6 +198,61 @@ TestCase {
         verify(editing);
         tryCompare(root, "openRefreshIndex", -1, 1500);
         compare(calls.length, 11);
+    }
+    function test_connectingIsReadAgain() {
+        probed = ({ data: "on", data_status: "Connecting" });
+        wait(120);
+        compare(calls.length, 0, "nothing while the sheet is closed");
+        opened = true;
+        tryVerify(function () { return calls.length >= 2; }, 1000);
+        compare(calls[0], "probe");
+        opened = false;
+        var n = calls.length;
+        wait(120);
+        compare(calls.length, n, "stops when the sheet closes");
+        opened = true;
+        tryVerify(function () { return calls.length > n; }, 1000);
+        drag.pressed = true;
+        n = calls.length;
+        wait(120);
+        compare(calls.length, n, "waits while something moves");
+        drag.pressed = false;
+        tryVerify(function () { return calls.length > n; }, 1000);
+        probed = ({ data: "on", data_status: "Example LTE" });
+        n = calls.length;
+        wait(120);
+        compare(calls.length, n, "stops once connected");
+        probed = ({ data: "off", data_status: "Connecting" });
+        wait(120);
+        compare(calls.length, n, "nothing with data off");
+    }
+    function test_connectingGivesUp() {
+        opened = true;
+        // A new object each read, as the real probe gives.
+        probed = ({ data: "on", data_status: "Connecting" });
+        for (var i = 0; i < 20; i++) {
+            tryVerify(function () { return calls.length > i; }, 1000);
+            probed = ({ data: "on", data_status: "Connecting" });
+        }
+        wait(150);
+        compare(calls.length, 20);
+        opened = false;
+        opened = true;
+        tryVerify(function () { return calls.length > 20; }, 1000);
+    }
+    function test_connectingCountsFromEachStart() {
+        opened = true;
+        probed = ({ data: "on", data_status: "Connecting" });
+        tryVerify(function () { return calls.length >= 20; }, 2000);
+        wait(150);
+        compare(calls.length, 20);
+        probed = ({ data: "on", data_status: "Example LTE" });
+        probed = ({ data: "on", data_status: "Connecting" });
+        tryVerify(function () { return calls.length > 20; }, 1000);
+        probeProc.running = true;
+        var n = calls.length;
+        wait(120);
+        compare(calls.length, n, "no read on top of one running");
     }
     function test_scrollGates() {
         opened = true;

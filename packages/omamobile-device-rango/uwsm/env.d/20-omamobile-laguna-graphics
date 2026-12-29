@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT
+# Sourced by uwsm from /usr/share/uwsm/env.d (POSIX shell) for the owner's
+# Wayland session. Reads the render selection prepared at boot by
+# omamobile-laguna-graphics.service in /run/omamobile-laguna-graphics.env,
+# falling back safely to llvmpipe if missing, unreadable, or flagged failed.
+laguna_env_file=${OMAMOBILE_LAGUNA_GRAPHICS_ENV:-/run/omamobile-laguna-graphics.env}
+if [ -r "$laguna_env_file" ]; then
+  # shellcheck source=/dev/null
+  . "$laguna_env_file"
+else
+  export LAGUNA_RENDER_MODE=llvmpipe
+  export AQ_NO_AUX_RENDERER=1
+  export GALLIUM_DRIVER=llvmpipe
+  export GBM_ALWAYS_SOFTWARE=1
+  export LIBGL_ALWAYS_SOFTWARE=1
+  export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+  export QT_QUICK_BACKEND=software
+  unset PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD QSG_RHI_BACKEND
+fi
+
+if [ -z "${LAGUNA_ALLOW_FAKE_DRM:-}" ]; then
+  case "${AQ_DRM_DEVICES:-}" in
+    /dev/dri/card[0-9]*)
+      if [ ! -c "$AQ_DRM_DEVICES" ]; then
+        unset AQ_DRM_DEVICES
+      fi
+      ;;
+    "") ;;
+    *) unset AQ_DRM_DEVICES ;;
+  esac
+fi
+
+laguna_fallback_file="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/laguna-gpu-fallback"
+laguna_sys_fallback="${OMAMOBILE_LAGUNA_SYSTEM_FALLBACK:-/var/lib/omamobile/laguna-gpu-fallback}"
+if [ "${LAGUNA_RENDER_MODE:-}" != "llvmpipe" ] && { [ -e "$laguna_fallback_file" ] || [ -e "$laguna_sys_fallback" ]; }; then
+  export LAGUNA_RENDER_MODE=llvmpipe
+  export AQ_NO_AUX_RENDERER=1
+  export GALLIUM_DRIVER=llvmpipe
+  export GBM_ALWAYS_SOFTWARE=1
+  export LIBGL_ALWAYS_SOFTWARE=1
+  export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+  export QT_QUICK_BACKEND=software
+  unset PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD QSG_RHI_BACKEND
+fi
+
+# Export Pixel 10 Chromium ANGLE/GLES flags via CHROMIUM_USER_FLAGS because
+# Arch's Chromium launcher reads per-user ~/.config/chromium-flags.conf and
+# $CHROMIUM_USER_FLAGS rather than /etc/chromium-flags.conf.
+for laguna_chromium_flag in \
+  --use-gl=angle \
+  --use-angle=gles \
+  --disable-features=Vulkan,UseSkiaGraphite \
+  --disable-gpu-rasterization \
+  --ignore-gpu-blocklist; do
+  case " ${CHROMIUM_USER_FLAGS:-} " in
+    *" $laguna_chromium_flag "*) ;;
+    *) CHROMIUM_USER_FLAGS="${CHROMIUM_USER_FLAGS:+${CHROMIUM_USER_FLAGS} }$laguna_chromium_flag" ;;
+  esac
+done
+export CHROMIUM_USER_FLAGS
+
+unset laguna_env_file laguna_fallback_file laguna_sys_fallback laguna_chromium_flag

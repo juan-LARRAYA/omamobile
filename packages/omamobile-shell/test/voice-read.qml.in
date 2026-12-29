@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: MIT
+import QtQuick
+import QtTest
+import "VoiceModel.js" as VoiceModel
+
+TestCase {
+    id: root
+    name: "VoiceRead"
+    // Stand-ins for Quickshell and the rest of Voice.qml. Each read ends at
+    // once with what the transcript file holds.
+    property string file: ""
+    property bool hold: false
+    property var ran: []
+    property var asked: []
+    component StdioCollector: QtObject {
+        property bool waitForEnd
+        property string text
+    }
+    component Process: QtObject {
+        property bool running: false
+        property var command
+        property QtObject stdout
+        signal exited
+        onRunningChanged: if (running && !root.hold)
+            end()
+        function end() {
+            stdout.text = root.file;
+            running = false;
+            exited();
+        }
+    }
+    QtObject {
+        id: quickshell
+        function execDetached(argv) {
+            root.ran = root.ran.concat([argv]);
+        }
+    }
+    property string phase: "idle"
+    property bool mine: false
+    property string dest: "type"
+    property bool chooserOpen: false
+    property bool pushToTalk: false
+    property bool fingerDown: false
+    property real pressedAt: 0
+    property bool pendingStop: false
+    property real listenStart: 0
+    property real elapsed: 0
+    property real spoke: 0
+    property var levels: []
+    property string transcript: ""
+    property string errorText: ""
+    property int readTries: 0
+    property bool readPending: false
+    property string partial: ""
+    property string deliveredText: ""
+    property string transcriptPath: "/nowhere"
+    readonly property bool busy: phase === "starting" || phase === "listening" || phase === "transcribing"
+    QtObject { id: settings; property bool confirmSend: true }
+    QtObject { id: editor; property string text; property bool focus }
+    Timer { id: deliveredTimer }
+    Timer { id: startTimeout }
+    function sendAsk(text) {
+        asked = asked.concat([text]);
+    }
+    VOICE
+    // Voice.qml reads the daemon's state twice a second while busy; as with
+    // the read timer, ten times as fast here.
+    Timer {
+        interval: 50
+        repeat: true
+        running: root.busy
+        onTriggered: root.handleVox(root.vox)
+    }
+    property string vox: "idle"
+    function daemon(state) {
+        vox = state;
+        handleVox(state);
+    }
+    // What was run, without the haptic ticks.
+    function delivered() {
+        return ran.filter(a => a !== VoiceModel.HAPTIC_ARGV && a !== VoiceModel.CANCEL_ARGV);
+    }
+    function init() {
+        hold = false;
+        reset();
+        file = "";
+        ran = [];
+        asked = [];
+        dest = "type";
+        errorText = "";
+        mine = true;
+        phase = "starting";
+        daemon("recording");
+        compare(phase, "listening");
+    }
+    function test_nothingHeard() {
+        daemon("idle");
+        compare(phase, "transcribing");
+        tryCompare(root, "phase", "error", 1000);
+        compare(errorText, VoiceModel.NOTHING_HEARD);
+        compare(delivered().length, 0);
+        wait(150);
+        compare(phase, "error", "and it stays");
+    }
+    function test_wordsAreDeliveredOnce() {
+        daemon("transcribing");
+        wait(200);
+        compare(phase, "transcribing", "a long transcription isn't given up");
+        file = "hello there";
+        daemon("idle");
+        tryCompare(root, "phase", "delivered", 1000);
+        wait(150);
+        compare(delivered().length, 1);
+        compare(deliveredText, "hello there");
+    }
+    function test_lateFile() {
+        daemon("idle");
+        wait(30);
+        file = "late";
+        tryCompare(root, "phase", "delivered", 1000);
+        compare(delivered().length, 1);
+    }
+    // The daemon rewrites its state file in place, so a look can find it
+    // empty.
+    function test_emptyStateWhileTranscribing() {
+        daemon("transcribing");
+        handleVox("");
+        verify(readPending);
+        daemon("transcribing");
+        verify(!readPending);
+        wait(300);
+        compare(phase, "transcribing");
+        file = "words";
+        daemon("idle");
+        tryCompare(root, "phase", "delivered", 1000);
+        compare(delivered().length, 1);
+    }
+    function test_cancelBeforeTheRead_data() {
+        return [{ tag: "words", text: "send me" }, { tag: "nothing", text: "" }];
+    }
+    function test_cancelBeforeTheRead(data) {
+        dest = "agent";
+        file = data.text;
+        daemon("idle");
+        verify(readTimer.running);
+        cancel();
+        wait(300);
+        compare(phase, "idle");
+        compare(delivered().length, 0);
+        compare(asked.length, 0);
+    }
+    function test_cancelDuringTheRead() {
+        hold = true;
+        dest = "agent";
+        file = "send me";
+        daemon("idle");
+        tryCompare(readProc, "running", true, 1000);
+        cancel();
+        readProc.end();
+        wait(100);
+        compare(phase, "idle");
+        compare(delivered().length, 0);
+    }
+}

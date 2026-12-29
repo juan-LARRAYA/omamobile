@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: MIT
+# The AoC driver gives its channels mode 0666. Through this one any program could
+# start the raw motion sensors itself, past omamobile-sensor-proxy's lock check.
+SUBSYSTEM=="aoc_chan", KERNEL=="acd-com.google.usf*", MODE="0600"

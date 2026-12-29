@@ -1,0 +1,148 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The S20 FE runner's stop, with its real unshare line, run_in_chroot, cleanup
+# and inner_main. Only the checks, the mounts and chroot itself are stubbed,
+# and qseecomd and the bridge are two scripts that log the TERM they get.
+# TERM goes to the unshare process alone, as systemd sends it (KillMode=mixed).
+#   test/r8q-stop [RUNNER]
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+runner=${1:-lib/omamobile-fp-chroot-r8q}
+
+ns=()
+if ! unshare --mount --pid --fork --mount-proc true 2>/dev/null; then
+  ns=(unshare --user --map-root-user)
+  if ! "${ns[@]}" unshare --mount --pid --fork --mount-proc true 2>/dev/null; then
+    echo "ok - the r8q runner's stop # SKIP no PID namespaces here"
+    exit 0
+  fi
+fi
+
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+
+# The stubs go in just before the runner's CMD line
+cat >"$t/stubs" <<'S'
+check() { :; }
+provision() { :; }
+setup_root() {
+  [[ -e $ROOT/slow-setup ]] || return 0
+  echo "setup start" >>"$ROOT/log"
+  sleep 1
+}
+CHROOT_BIN=$FAKE/chroot
+S
+awk -v f="$t/stubs" '$0 == "CMD=${1:-check}" { while ((getline l < f) > 0) print l } { print }' "$runner" >"$t/runner"
+grep -qx 'CHROOT_BIN=$FAKE/chroot' "$t/runner" || { echo "not ok - the runner's CMD line moved"; exit 1; }
+chmod +x "$t/runner"
+printf '#!/bin/bash\nr=$1 p=$2; shift 2; exec "$r$p" "$@"\n' >"$t/chroot"
+cat >"$t/fake" <<'S'
+#!/bin/bash
+# $ROOT/vendor/bin/qseecomd or $ROOT/usr/lib/omamobile-fp-bridge-r8q
+root=${0%/vendor/bin/*}; root=${root%/usr/lib/*}
+me=${0##*/}; me=${me#omamobile-fp-}; me=${me%-r8q}
+log() { echo "$me $*" >>"$root/log"; }
+if [[ -e $root/$me-stubborn ]]; then trap 'log TERM' TERM; else trap 'log TERM; exit 0' TERM; fi
+log start
+[[ ${1:-} == --probe || -e $root/$me-exits ]] && { log exit; exit 0; }
+[[ $me == qseecomd && ! -e $root/unregistered ]] &&
+  echo true >"$root/dev/__omamobile_props__/vendor.sys.listeners.registered"
+while :; do /usr/bin/sleep 0.1; done
+S
+chmod +x "$t/chroot" "$t/fake"
+
+# begin NAME CMD [FLAG...]: start one runner in its own fake tree
+pid=
+begin() {
+  local cmd=$2 f r=$t/$1/run/root
+  name=$1; shift 2
+  mkdir -p "$r/vendor/bin" "$r/usr/lib" "$r/dev/__omamobile_props__" "$t/$name/ui"
+  cp "$t/fake" "$r/vendor/bin/qseecomd"
+  cp "$t/fake" "$r/usr/lib/omamobile-fp-bridge-r8q"
+  for f in "$@"; do : >"$r/$f"; done
+  : >"$r/log"; : >"$t/$name/ui/state.json"
+  FAKE=$t OMAMOBILE_FP_TEST=1 OMAMOBILE_FP_RUN=$t/$name/run OMAMOBILE_FP_UIDIR=$t/$name/ui \
+    "${ns[@]}" "$t/runner" "$cmd" >"$t/$name/out" 2>&1 &
+  pid=$!
+}
+# stop_after LINE: TERM once the fake programs' log has LINE
+stop_after() {
+  local i
+  for ((i = 0; i < 80; i++)); do
+    grep -qx "$1" "$t/$name/run/root/log" && { kill -TERM "$pid"; return; }
+    sleep 0.1
+  done
+  echo "not ok - $name: no '$1' in 8 s"
+  exit 1
+}
+# finish SECONDS LOG: the runner is gone in time, and the programs logged LOG
+finish() {
+  local i got
+  for ((i = 0; i < $1 * 10; i++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  got=$(paste -sd, "$t/$name/run/root/log")
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "not ok - $name: still running after $1 s (log: $got)"; exit 1
+  elif [[ $got != "$2" ]]; then
+    echo "not ok - $name: the log is $got, not $2"; exit 1
+  elif [[ -e $t/$name/ui/state.json ]]; then
+    echo "not ok - $name: state.json is left"; exit 1
+  fi
+  echo "ok - r8q runner: $name"
+}
+# A runner left over goes with its PID 1, and so does its whole namespace
+reap() {
+  local c
+  kill -0 "$pid" 2>/dev/null || return 0
+  for c in $(cat "/proc/$pid/task/$pid/children" 2>/dev/null); do kill -KILL "$c" 2>/dev/null || true; done
+  kill -KILL "$pid" 2>/dev/null || true
+}
+
+both='qseecomd start,bridge start,bridge TERM,qseecomd TERM'
+stop_running() {
+  begin "a stop reaches the bridge, then qseecomd" start
+  stop_after 'bridge start'
+  finish 5 "$both"
+}
+# Must end before the unit's TimeoutStopSec=30
+stop_stubborn() {
+  begin "a stop ends in time when both ignore TERM" start bridge-stubborn qseecomd-stubborn
+  stop_after 'bridge start'
+  finish 25 "$both"
+}
+stop_during_start() {
+  begin "a stop during the start never starts the bridge" start unregistered
+  stop_after 'qseecomd start'
+  finish 5 'qseecomd start,qseecomd TERM'
+}
+stop_during_setup() {
+  begin "a stop during the mounts starts neither" start slow-setup
+  stop_after 'setup start'
+  finish 5 'setup start'
+}
+bridge_exits() {
+  begin "qseecomd gets TERM when the bridge exits" start bridge-exits
+  finish 5 'qseecomd start,bridge start,bridge exit,qseecomd TERM'
+}
+probe() {
+  begin "qseecomd gets TERM after a probe" probe
+  finish 5 'qseecomd start,bridge start,bridge exit,qseecomd TERM'
+}
+
+# All at once: the stubborn one takes 20 s
+rc=0
+jobs=()
+cases=(bridge_exits probe)
+if unshare --help 2>/dev/null | grep -c -- '--forward-signals' >/dev/null; then
+  cases+=(stop_running stop_stubborn stop_during_start stop_during_setup)
+else
+  echo "ok - r8q runner: a stop # SKIP this unshare has no --forward-signals"
+fi
+for c in "${cases[@]}"; do
+  (trap reap EXIT; "$c") &
+  jobs+=("$!")
+done
+for j in "${jobs[@]}"; do wait "$j" || rc=1; done
+exit "$rc"

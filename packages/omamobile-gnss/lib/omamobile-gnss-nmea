@@ -24,6 +24,7 @@ Nothing is written back to the engine. Standard library only.
 
 import argparse
 import os
+import select
 import selectors
 import socket
 import stat
@@ -129,6 +130,16 @@ class Bridge:
         self.last_client = time.monotonic()
         log(f"client gone ({len(self.clients)})")
 
+    def drop_closed(self):
+        """Clients that closed their connection. send() finds them too, but
+        only when the engine has a sentence to send. A client that merely
+        shut down its writing side still reads: that is no POLLHUP."""
+        for c in list(self.clients):
+            p = select.poll()
+            p.register(c, 0)
+            if any(event & (select.POLLHUP | select.POLLERR) for _, event in p.poll(0)):
+                self.drop(c)
+
     def send(self, line):
         for c in list(self.clients):
             try:
@@ -171,6 +182,7 @@ class Bridge:
         while True:
             for key, _ in self.sel.select(timeout=5):
                 key.data(key.fileobj)
+            self.drop_closed()
             if self.idle():
                 log(f"no client for {self.idle_exit} s; exiting")
                 return

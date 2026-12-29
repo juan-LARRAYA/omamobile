@@ -1,0 +1,24 @@
+#!/c/busybox sh
+# SPDX-License-Identifier: MIT
+# Stage 1, PID 1. Runs on the stock device tree. Mounts proc, sysfs and a
+# tmpfs only, and never opens a block device: this kernel has no storage drivers at all.
+B=/c/busybox
+log() { echo "cusco-chain: $1" > /dev/kmsg; }
+hold() { log "$1"; $B sleep 60; echo b > /proc/sysrq-trigger; while :; do $B sleep 60; done; }
+$B mount -t proc proc /proc
+# /proc/device-tree is a link into sysfs
+$B mount -t sysfs sysfs /sys || hold "no sysfs"
+$B mount -t tmpfs tmpfs /t || hold "no tmpfs"
+M=/proc/device-tree/memory/reg
+[ -f $M ] || for M in /proc/device-tree/memory@*/reg; do [ -f "$M" ] && break; done
+[ -f "$M" ] || hold "no live memory map"
+N=$($B wc -c < "$M")
+[ "$N" -ge 16 ] && [ "$N" -le 128 ] && [ $((N % 16)) = 0 ] || hold "unexpected memory map size $N"
+$B cp /c/stage2.dtb /t/s.dtb || hold "copy failed"
+$B dd if="$M" of=/t/s.dtb bs=1 seek=$($B cat /c/memoff) conv=notrunc 2>/dev/null || hold "patch failed"
+log "memory map of $N bytes in place"
+K="/c/lib/ld-musl-aarch64.so.1 --library-path /c/lib /c/kexec"
+$K -c -l /c/Image --dtb=/t/s.dtb --initrd=/c/initrd --command-line="$($B cat /c/cmdline)" || hold "kexec load failed"
+log "starting stage 2"
+$K -e
+hold "kexec returned"

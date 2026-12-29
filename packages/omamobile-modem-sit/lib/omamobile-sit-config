@@ -7,7 +7,8 @@ changes in /etc/omamobile/modem-sit.conf, run as root through pkexec
   omamobile-sit-config set apn auto|APN   the internet APN ("auto": from the SIM)
   omamobile-sit-config set attach_apn auto|APN  the APN the modem registers with
   omamobile-sit-config set roaming on|off  mobile data while roaming
-  omamobile-sit-config get                 both, as JSON
+  omamobile-sit-config set data on|off     mobile data, kept over a restart
+  omamobile-sit-config get                 all of them, as JSON
 
 Nothing else in the file can be changed through it, and every value is
 checked first: an APN is a plain carrier APN (letters, digits, '-' and
@@ -18,6 +19,9 @@ The APN applies at the next start-up of omamobile-sitd, which needs a fresh
 modem: a restart of the phone. Nothing is restarted here (a second start-up
 on the same modem isn't supported, and the modem unit is never restarted in
 place). Roaming applies at once: omamobile-sit-data reads it on every pass.
+"data" is only the stored choice, which omamobile-sit-data reads when it
+starts: use "omamobile-sit data on|off", which stores it here and starts or
+stops that service.
 """
 import configparser
 import json
@@ -28,7 +32,8 @@ import tempfile
 
 CONFIG = os.environ.get('OMAMOBILE_SIT_CONFIG', '/etc/omamobile/modem-sit.conf')
 APN = re.compile(r'[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*')
-KEYS = {'apn': ('network', 'apn'), 'attach_apn': ('network', 'attach_apn'), 'roaming': ('data', 'roaming')}
+KEYS = {'apn': ('network', 'apn'), 'attach_apn': ('network', 'attach_apn'), 'roaming': ('data', 'roaming'),
+        'data': ('data', 'enabled')}
 
 
 def value_for(key, value):
@@ -38,7 +43,7 @@ def value_for(key, value):
         if not APN.fullmatch(value) or len(value) > 99:
             raise ValueError('not a plain carrier APN')
         return value
-    if key == 'roaming' and value in ('on', 'off'):
+    if key in ('roaming', 'data') and value in ('on', 'off'):
         return 'yes' if value == 'on' else 'no'
     raise ValueError('unsupported value')
 
@@ -72,8 +77,9 @@ def current(path):
     parser.read(path)
     apn = parser.get('network', 'apn', fallback='').strip() or 'auto'
     roaming = parser.get('data', 'roaming', fallback='yes').strip().lower() not in ('no', 'off', 'false', '0')
+    data = parser.get('data', 'enabled', fallback='yes').strip().lower() not in ('no', 'off', 'false', '0')
     attach = parser.get('network', 'attach_apn', fallback='').strip() or 'auto'
-    return dict(apn=apn, attach_apn=attach, roaming=roaming)
+    return dict(apn=apn, attach_apn=attach, roaming=roaming, data=data)
 
 
 def write(path, text):

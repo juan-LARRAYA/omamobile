@@ -35,7 +35,13 @@ if [[ -s $file ]]; then
 fi
 
 if [[ -w $threshold ]]; then
-  [[ -s $file ]] || exit 0
+  # A stop that a reset cut short is found as an inhibit, which the
+  # threshold alone never lifts.
+  if [[ -w $behaviour && $(< "$behaviour") == *"[inhibit-charge]"* ]]; then
+    echo auto > "$behaviour" || log "the charger refused auto"
+  fi
+  # No file: lift a limit set earlier in this boot.
+  [[ -s $file || $(< "$threshold") != 100 ]] || exit 0
   echo "$limit" > "$threshold" || { log "the charger refused $limit"; exit 1; }
   log "charge limit $(cat "$threshold") %"
   exit 0

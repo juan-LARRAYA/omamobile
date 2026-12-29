@@ -53,6 +53,9 @@ def shot(name, mode, call, **extra):
     return s
 def wide(name, mode, call, **extra):
     return shot("landscape-" + name, mode, call, w=1040, h=480, **extra)
+def short(name, mode, call, **extra):
+    return shot("short-" + name, mode, call, w=360, h=800, **extra)
+long = dict(ada, name="Augusta Ada King, Countess of Lovelace")
 print(json.dumps({"shots": [
     shot("incoming", "incoming", ada, replies=replies),
     shot("incoming-number", "incoming", bare, replies=replies),
@@ -62,6 +65,11 @@ print(json.dumps({"shots": [
     shot("waiting", "heads-up", waiting, under="app"),
     shot("mini", "mini", live),
     shot("emergency", "emergency", None),
+    short("incoming", "incoming", ada, replies=replies),
+    short("incoming-number", "incoming", bare, replies=replies),
+    short("incoming-long", "incoming", long, replies=replies),
+    short("replies", "incoming", ada, replies=replies, showReplies=True),
+    short("in-call", "in-call", live, muted=True, route="speaker"),
     wide("incoming", "incoming", ada, replies=replies),
     wide("replies", "incoming", ada, replies=replies, showReplies=True),
     wide("in-call", "in-call", live, muted=True, route="speaker"),
@@ -89,6 +97,8 @@ expect = {
     "heads-up": ["declineButton", "answerButton"], "waiting": ["declineButton", "answerButton"], "mini": ["endSmall"], "emergency": ["emergencyClose"],
 }
 for name in ["incoming", "replies", "in-call", "heads-up", "emergency"]: expect["landscape-" + name] = expect[name]
+for name in ["incoming", "incoming-number", "replies", "in-call"]: expect["short-" + name] = expect[name]
+expect["short-incoming-long"] = expect["incoming"]
 ok = len(geo) == len(expect) and not bad
 if len(geo) != len(expect): print("not ok - %s: %d of %d shots taken" % (theme, len(geo), len(expect)))
 for name, controls in expect.items():
@@ -109,6 +119,9 @@ for name, controls in expect.items():
         ok = ok and placed
     elif name.startswith("landscape-") and name.split("-")[1] in ("incoming", "replies", "in-call"):
         print("not ok - %s %s: the caller and the controls are named" % (theme, name)); ok = False
+    if "replyButton" in g and "caller" in g:
+        clear = apart(g["caller"], g["replyButton"])
+        print("%s - %s %s: the caller is clear of Reply" % ("ok" if clear else "not ok", theme, name)); ok = ok and clear
     if "replySheet" in g:
         sheet_ok = on_screen(g["replySheet"], name) and ("caller" in g and apart(g["caller"], g["replySheet"]))
         print("%s - %s %s: the replies cover no caller" % ("ok" if sheet_ok else "not ok", theme, name)); ok = ok and sheet_ok

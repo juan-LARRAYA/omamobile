@@ -6,7 +6,7 @@ Status (2026-12-13): `tools/nv-backup --firmware` and
 laptop, and the runbook (F0-F5) ran on one phone: every remote processor,
 the GPU's zap shader, IPA, Wi-Fi and Bluetooth came up on the phone's own
 firmware (Results, below). Discussion:
-[#432](https://github.com/derekross/omamobile/issues/432).
+[#432](https://github.com/omamobile/omamobile/issues/432).
 
 The remote processors, the GPU's zap shader, IPA and Bluetooth need
 firmware that OnePlus signed for this phone. Omamobile doesn't ship it.
@@ -97,7 +97,7 @@ Each step needs the owner's go. Read-only steps come first.
 | F1 | none: `dd` reads only | `tools/nv-backup -d enchilada --firmware DIR` | `Firmware partitions copied`, three partitions, each `verified against the phone` | any refusal (a partition writable or mounted means the storage guard isn't holding: stop and ask) | delete `DIR` |
 | F2 | none (laptop) | `tools/extract-vendor-firmware -d enchilada -o OUT DIR` | `Modem image: SDM845.…`, `Mapped OnePlus 6 firmware: …` | any refusal | delete `OUT` |
 | F3 | low: files on `userdata`'s root only | `tar -C OUT --owner=0 --group=0 --numeric-owner -cf - usr \| tools/phone-ssh 'tar -C / -xf - --no-same-owner --no-overwrite-dir'`, then `tools/phone-ssh 'cd /usr/lib/firmware/updates && sha256sum -c --quiet' < OUT/vendor-firmware.sha256` | the second command prints nothing and exits 0 | any mismatch | `tools/phone-ssh 'rm -r /usr/lib/firmware/updates/qcom/sdm845/OnePlus/enchilada /usr/lib/firmware/updates/qca/OnePlus/enchilada /usr/lib/firmware/updates/qca/crbtfw21.tlv'` |
-| F4 | medium: new firmware in every remote processor | reboot (never stopping the MPSS: [#1357](https://github.com/derekross/omamobile/pull/1357)), then `fastboot boot` an image whose command line has no `firmware_class.path` (one is searched before `updates/`) and has `firmware_class.dyndbg=+p` | `dmesg` has `Loading firmware from /lib/firmware/updates/…` for each `.mbn`, each loaded `.bNN` and both Bluetooth files; `remote processor adsp is now up`, `cdsp`, `slpi` and `4080000.remoteproc`; `IPA driver setup completed successfully`; no zap shader error; ath10k's `fw_build_id` is this phone's WLAN build; `wlan0: associated` | a remote processor that crashes or never comes up, an `error -2 loading`, `failed to load segment` or `truncated` line | boot the previous image, or F3's rollback and a reboot |
+| F4 | medium: new firmware in every remote processor | reboot (never stopping the MPSS: [#1357](https://github.com/omamobile/omamobile/pull/1357)), then `fastboot boot` an image whose command line has no `firmware_class.path` (one is searched before `updates/`) and has `firmware_class.dyndbg=+p` | `dmesg` has `Loading firmware from /lib/firmware/updates/…` for each `.mbn`, each loaded `.bNN` and both Bluetooth files; `remote processor adsp is now up`, `cdsp`, `slpi` and `4080000.remoteproc`; `IPA driver setup completed successfully`; no zap shader error; ath10k's `fw_build_id` is this phone's WLAN build; `wlan0: associated` | a remote processor that crashes or never comes up, an `error -2 loading`, `failed to load segment` or `truncated` line | boot the previous image, or F3's rollback and a reboot |
 | F5 | none | `bluetoothctl show`, `dmesg \| grep -i qca` | the controller is listed and powers on | see the Bluetooth note | F3's rollback of `qca/` |
 
 **Bluetooth:** with linux-firmware's rampatch (`crbtfw21.tlv`) and this

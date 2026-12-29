@@ -305,8 +305,12 @@ def find_attach_bearer(service, deadline, stopped, *, adopt_unknown):
     return found
 
 
+# LTE, and LTE with carrier aggregation.
+LTE_RATS = (14, 20)
+
+
 def packet_registered(payload, *, lte=False):
-    return len(payload) >= 4 and payload[0] in (1, 5) and (not lte or payload[3] == 14)
+    return len(payload) >= 4 and payload[0] in (1, 5) and (not lte or payload[3] in LTE_RATS)
 
 
 def wait_for(service, predicate, seconds, stopped):

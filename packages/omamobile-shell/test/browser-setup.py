@@ -30,6 +30,11 @@ class BrowserSetupTest(unittest.TestCase):
         self.config.mkdir()
         self.done = self.root / '.local/state/omarchy/done'
         self.path = self.config / 'chromium-flags.conf'
+        self.sysapps = self.root / 'sys-applications'
+        self.sysapps.mkdir()
+        sysapps_patch = patch.dict(os.environ, {'OMAMOBILE_SYSTEM_APPLICATIONS': str(self.sysapps)})
+        sysapps_patch.start()
+        self.addCleanup(sysapps_patch.stop)
 
     def mark(self, *names):
         self.done.mkdir(parents=True, exist_ok=True)
@@ -192,6 +197,86 @@ class BrowserSetupTest(unittest.TestCase):
         self.mark('browser-fit-chromium', 'browser-fit-grok-bot')
         with patch.dict(os.environ, {'HOME': str(self.root), 'XDG_STATE_HOME': str(self.root / 'other-state'), 'XDG_CONFIG_HOME': str(self.root / 'other-config')}), patch.object(M.subprocess, 'run') as run:
             M.main()
+            run.assert_not_called()
+        (self.sysapps / '1password.desktop').write_text('[Desktop Entry]\nName=1Password\nExec=/opt/1Password/1password --force-device-scale-factor=1 %U\n')
+        self.mark('browser-fit-1password')
+        with patch.dict(os.environ, {'HOME': str(self.root), 'XDG_STATE_HOME': str(self.root / 'other-state'), 'XDG_CONFIG_HOME': str(self.root / 'other-config')}), patch.object(M.subprocess, 'run') as run:
+            M.main()
+            run.assert_not_called()
+
+    def test_onepassword_factor_for_panels(self):
+        for width, scale, expected in [(1440, 3, '0.75'), (1080, 8 / 3, '0.63'), (1080, 3, '0.56'), (1080, 2, '0.84'), (1440, 2, '1')]:
+            monitors = [{'name': 'DSI-1', 'width': width, 'height': 3120, 'scale': scale}]
+            self.assertEqual(M.onepassword_factor_for(M.logical_width(monitors)), expected)
+
+    def test_onepassword_desktop_and_autostart_dropin_once(self):
+        self.mark('browser-fit-chromium', 'browser-fit-grok-bot')
+        (self.sysapps / '1password.desktop').write_text(
+            '[Desktop Entry]\n'
+            'Name=1Password\n'
+            'Exec=/opt/1Password/1password --force-device-scale-factor=1 %U\n'
+            'StartupWMClass=com.onepassword.OnePassword\n'
+        )
+        apps = self.root / '.local/share/applications'
+        dropin = self.config / 'systemd/user/app-com.onepassword.OnePassword@autostart.service.d/omamobile.conf'
+        with patch.dict(os.environ, {'HOME': str(self.root), 'XDG_DATA_HOME': str(self.root / '.local/share')}), patch.object(M, 'geometry', return_value=480), patch.object(M.subprocess, 'run') as run:
+            M.main()
+            desktop = (apps / '1password.desktop').read_text()
+            self.assertIn('Exec=/opt/1Password/1password --force-device-scale-factor=0.75 --enable-wayland-ime --wayland-text-input-version=3 %U\n', desktop)
+            self.assertIn('StartupWMClass=com.onepassword.OnePassword\n', desktop)
+            self.assertEqual(
+                dropin.read_text(),
+                '[Service]\n'
+                'ExecStart=\n'
+                'ExecStart=:/opt/1Password/1password --force-device-scale-factor=0.75 --enable-wayland-ime --wayland-text-input-version=3 --silent\n',
+            )
+            self.assertTrue((self.done / 'omamobile-browser-fit-1password').exists())
+            run.assert_called_once_with(['systemctl', '--user', 'daemon-reload'], capture_output=True, timeout=2)
+            # Removing either file afterwards stays a deliberate user choice.
+            (apps / '1password.desktop').unlink()
+            dropin.unlink()
+            run.reset_mock()
+            M.main()
+            self.assertFalse((apps / '1password.desktop').exists())
+            self.assertFalse(dropin.exists())
+            run.assert_not_called()
+
+    def test_onepassword_defers_without_geometry_and_retries(self):
+        self.mark('browser-fit-chromium', 'browser-fit-grok-bot')
+        (self.sysapps / '1password.desktop').write_text('[Desktop Entry]\nName=1Password\nExec=/opt/1Password/1password %U\n')
+        apps = self.root / '.local/share/applications'
+        dropin = self.config / 'systemd/user/app-com.onepassword.OnePassword@autostart.service.d/omamobile.conf'
+        with patch.dict(os.environ, {'HOME': str(self.root), 'XDG_DATA_HOME': str(self.root / '.local/share')}), patch.object(M, 'geometry', return_value=None), patch.object(M.subprocess, 'run') as run:
+            M.main()
+            self.assertFalse((apps / '1password.desktop').exists())
+            self.assertFalse(dropin.exists())
+            self.assertFalse((self.done / 'omamobile-browser-fit-1password').exists())
+            run.assert_not_called()
+        with patch.dict(os.environ, {'HOME': str(self.root), 'XDG_DATA_HOME': str(self.root / '.local/share')}), patch.object(M, 'geometry', return_value=405), patch.object(M.subprocess, 'run', side_effect=OSError):
+            M.main()
+            self.assertIn('Exec=/opt/1Password/1password --force-device-scale-factor=0.63 --enable-wayland-ime --wayland-text-input-version=3 %U\n', (apps / '1password.desktop').read_text())
+            self.assertIn('--force-device-scale-factor=0.63', dropin.read_text())
+            self.assertTrue((self.done / 'omamobile-browser-fit-1password').exists())
+
+    def test_onepassword_preserves_existing_user_overrides_and_missing_exec_retries(self):
+        src = self.sysapps / '1password.desktop'
+        src.write_text('[Desktop Entry]\nName=1Password\n')
+        apps = self.root / '.local/share/applications'
+        systemd_user = self.config / 'systemd/user'
+        with self.assertRaises(ValueError):
+            M.configure_onepassword(src, apps, systemd_user, '0.75', self.done)
+        self.assertFalse((self.done / 'omamobile-browser-fit-1password').exists())
+        src.write_text('[Desktop Entry]\nName=1Password\nExec=/opt/1Password/1password --force-device-scale-factor=1 %U\n')
+        apps.mkdir(parents=True)
+        (apps / '1password.desktop').write_text('[Desktop Entry]\nExec=custom\n')
+        dropin = systemd_user / 'app-com.onepassword.OnePassword@autostart.service.d/omamobile.conf'
+        dropin.parent.mkdir(parents=True)
+        dropin.write_text('[Service]\nExecStart=custom\n')
+        with patch.object(M.subprocess, 'run') as run:
+            M.configure_onepassword(src, apps, systemd_user, '0.75', self.done)
+            self.assertEqual((apps / '1password.desktop').read_text(), '[Desktop Entry]\nExec=custom\n')
+            self.assertEqual(dropin.read_text(), '[Service]\nExecStart=custom\n')
+            self.assertTrue((self.done / 'omamobile-browser-fit-1password').exists())
             run.assert_not_called()
 
 

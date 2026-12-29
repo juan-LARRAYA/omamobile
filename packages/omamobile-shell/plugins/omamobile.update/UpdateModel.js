@@ -56,6 +56,14 @@ function overview(info) {
   } else if ((info.update_count || 0) > 0) {
     title = plural(info.update_count, "package update", "package updates")
     body = "Omarchy " + (info.omarchy || "") + " stays; the system packages update."
+  } else if (info.checked === false) {
+    // omamobile-omarchy 0.1.68 and later: no list came back
+    title = "Couldn't check for updates"
+    body = info.omarchy ? "Omarchy " + info.omarchy + " is installed." : ""
+  } else if (info.unfinished) {
+    // omamobile-omarchy 0.1.70 and later: a run stopped, no packages are left
+    title = "The last update didn't finish"
+    body = "No packages are left to update, but the steps after them may not have run. Update again to run them."
   } else {
     title = "Up to date"
     body = "Omarchy " + (info.omarchy || "") + " and its packages are current."
@@ -72,9 +80,9 @@ function overview(info) {
   return {
     title: title,
     body: body,
-    canUpdate: !!info.ok && (info.update_count || 0) > 0,
+    canUpdate: !!info.ok && ((info.update_count || 0) > 0 || !!info.unfinished),
     blockers: blockers,
-    upToDate: (info.update_count || 0) === 0 && blockers.length === 0
+    upToDate: (info.update_count || 0) === 0 && blockers.length === 0 && !info.unfinished
   }
 }
 

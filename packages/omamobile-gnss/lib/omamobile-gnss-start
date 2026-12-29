@@ -17,7 +17,8 @@ STOP_REQUEST=/run/omamobile-gnss/stop-request
 say() { printf 'omamobile-gnss: %s\n' "$*" >&2; }
 
 # the Pixel 9a and 10a (zumapro-tegu, zumapro-stallion: GNSS in the modem's
-# Kepler core) run the gnss-slsi profile, the Pixel 7 Pro gnss
+# Kepler core) run the gnss-slsi profile, the phones with a BCM4775x (the
+# Pixel 7 Pro and 8 Pro) gnss
 # OMAMOBILE_DT lets the tests run both branches on any machine (as
 # omamobile-setup-user does).
 tegu() { tr -d '\0' < "${OMAMOBILE_DT:-/proc/device-tree}/compatible" 2>/dev/null | grep -cE 'google,zumapro-(tegu|stallion)' >/dev/null; }
@@ -99,9 +100,16 @@ if tegu; then
   say "starting the modem GNSS's HAL and client"
   OMAMOBILE_GNSS_NMEA_OUT=fifo exec /usr/lib/omamobile-vendor/omamobile-vendor-chroot gnss-slsi start
 fi
-# The DT must have the GNSS node enabled (gnss overlay); otherwise nothing to do.
-if ! grep -qs okay /sys/firmware/devicetree/base/soc@0/usi@109400c0/spi@10940000/status; then
-  say "SPI5 is not enabled in this device tree; nothing to do"
+# The DT must have the receiver enabled; otherwise nothing to do. On gs201
+# (the 7 Pro) it is on SPI5. On zuma (the 8 Pro) it is on spi21, and gnss@0
+# can be off by itself (no status there means on): with only the bus on, the
+# driver would bind nothing and the marker below would stay behind.
+dt=/sys/firmware/devicetree/base/soc@0
+if ! grep -qs okay "$dt/usi@109400c0/spi@10940000/status" &&
+   ! { grep -qs okay "$dt/usi@111e00c0/spi@111e0000/status" &&
+       [[ -d $dt/usi@111e00c0/spi@111e0000/gnss@0 ]] &&
+       ! grep -qs disabled "$dt/usi@111e00c0/spi@111e0000/gnss@0/status"; }; then
+  say "no GNSS receiver is enabled in this device tree; nothing to do"
   exit 0
 fi
 
@@ -109,7 +117,7 @@ mkdir -p "$(dirname "$MARK")"
 date -Is > "$MARK"
 sync
 
-# The GNSS rails come from the S2MPG13 (sec_acpm), then the chip driver.
+# The GNSS rails come from the sub-PMIC (sec_acpm), then the chip driver.
 modprobe sec_acpm
 modprobe bcm4775x-gnss
 for _ in $(seq 1 50); do [[ -c /dev/ttyBCM ]] && break; sleep 0.1; done

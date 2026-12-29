@@ -16,10 +16,44 @@
 # Nothing streams until an application asks. A marker is written and synced
 # first and removed at the end: if a boot hangs here, the next boot leaves
 # the cameras off; "omamobile-camera-start --retry" tries again.
+#
+# The sensors and the DC-PHY read their settings from files that
+# tools/extract-camera-data makes from the owner's own factory image; the
+# device tree names them (firmware-name). Without one the sensor fails its
+# probe, once, in the kernel log, and no camera appears. This script says so
+# at the end of the start and then fails, so the unit shows as failed instead
+# of reporting success (omamobile#927). "omamobile-camera-start --check-data"
+# only does that check.
 set -uo pipefail
 
 marker=/var/lib/omamobile/camera-start-started
+dt=${OMAMOBILE_DT_BASE:-/sys/firmware/devicetree/base}
+fw=${OMAMOBILE_FW_DIR:-/usr/lib/firmware}
 log() { echo "omamobile-camera: $*"; }
+
+# The camera data files the device tree asks for that aren't there
+camera_data_missing() {
+  local f name
+  while IFS= read -r -d '' f; do
+    name=$(tr -d '\0' <"$f")
+    [[ $name == omamobile/camera/* && ! -e $fw/$name ]] && echo "$name"
+  done < <(find "$dt" -name firmware-name -print0 2>/dev/null)
+  return 0
+}
+
+# Say which are missing and how to make them; fails when any are
+report_camera_data() {
+  local missing n
+  missing=$(camera_data_missing | sort -u)
+  [[ -n $missing ]] || return 0
+  log "camera data missing from $fw, so the sensors that need it cannot start and no camera appears:"
+  while read -r n; do log "  $n"; done <<<"$missing"
+  log "make it from your own factory image, on the laptop: tools/phone-provision (its camera step), or"
+  log "tools/extract-camera-data, then copy the .bin files to $fw/omamobile/camera/ and reboot"
+  return 1
+}
+
+[[ ${1:-} == --check-data ]] && { report_camera_data; exit; }
 
 [[ ${1:-} == --retry ]] && rm -f "$marker"
 if [[ -e $marker ]]; then
@@ -50,3 +84,4 @@ rm -f "$marker"
 sync -f "${marker%/*}"
 n=$(ls -d /sys/bus/media/devices/media* 2>/dev/null | wc -l)
 log "camera drivers loaded; $n media devices"
+report_camera_data || exit 1

@@ -10,12 +10,17 @@
 # Separate from omamobile-install-link.service because the daemon tells
 # systemd nothing when it is ready (no sd_notify): ordering the daemon's
 # own unit before the display manager would hold nothing.
+#
+# Not After= the link: systemd keeps an order also when both units are
+# skipped by their conditions. The link comes after omamobile-boot-success,
+# which comes after multi-user.target, so with it the login screen of every
+# phone waited for the slowest service of the boot. hold-login waits for a
+# link that is still queued by itself.
 [Unit]
 Description=Omamobile install link: no login screen before the phone has an account
-Documentation=https://github.com/derekross/omamobile/blob/main/docs/INSTALL-LINK-PLAN.md
+Documentation=https://github.com/omamobile/omamobile/blob/main/docs/INSTALL-LINK-PLAN.md
 ConditionPathExists=/etc/omamobile/install-link
 ConditionPathExists=!/var/lib/omamobile/firstboot/done
-After=omamobile-install-link.service
 Before=display-manager.service
 
 [Service]

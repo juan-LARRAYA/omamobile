@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Two passes for omamobile-husky-schedutil.service, at 30 s and 120 s after boot, so a
+# cpufreq driver that loads late is still caught. No udev rule: it would only fire at coldplug.
+[Unit]
+Description=Set schedutil rate_limit_us after boot (two passes)
+
+[Timer]
+OnBootSec=30s
+OnBootSec=120s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

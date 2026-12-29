@@ -81,7 +81,7 @@ SLOW=(mesa hyprland libcamera)
 # whose kernel is outside linux-omamobile too. lpac is a new upstream
 # source, opt-in until the maintainer takes it into the nightly (#1312):
 # only an owner who wants omamobile-esim builds and installs it.
-NAMED_ONLY=(linux-omamobile omamobile-device-achilles6 qrtr pd-mapper rmtfs tqftpserv hexagonrpc omamobile-device-r8q omamobile-llama omamobile-ai omamobile-device-gta7litewifi lpac)
+NAMED_ONLY=(linux-omamobile omamobile-device-achilles6 qrtr pd-mapper rmtfs tqftpserv hexagonrpc omamobile-device-r8q omamobile-llama omamobile-ai omamobile-device-gta7litewifi lpac omamobile-device-mustang omamobile-device-rango)
 repo=out/repo/aarch64
 # Exit 3 means exactly "built and signed everything but the skipped device
 # packages", which <repo>/../.skipped then lists: any other exit with 3 (a

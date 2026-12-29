@@ -183,7 +183,7 @@ Item {
       target: row
       property: "fold"
       to: 0
-      duration: 160
+      duration: Style.duration(160)
       easing.type: Easing.OutCubic
     }
     ScriptAction {

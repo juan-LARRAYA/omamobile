@@ -52,7 +52,7 @@ def settings(path=CONFIG):
     parser = configparser.ConfigParser(interpolation=None)
     try:
         parser.read(path)
-    except (OSError, configparser.Error):
+    except (OSError, configparser.Error, UnicodeDecodeError):
         pass
     apn = parser.get('network', 'apn', fallback='').strip() or 'auto'
     attach = parser.get('network', 'attach_apn', fallback='').strip() or 'auto'

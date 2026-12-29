@@ -24,6 +24,11 @@
 # from a calibration; for the unit a skip is not a failure. The package
 # installs this unit but does not enable it: enable it by hand only after an
 # attended run of the script has passed "check".
+# A failed first firmware load is loaded once more (Preload off, then on),
+# so an amplifier whose controls never appear can take about 20 s (two 10 s
+# waits for the controls, a 0.5 s pause and two Preload writes, which have
+# no timeout of their own). Keep that in mind for any start timeout set here
+# (#1479 would cap the unit at 50 s).
 [Unit]
 Description=Give the speaker protection DSPs this phone's factory calibration
 After=omamobile-husky-aoc.service alsa-restore.service

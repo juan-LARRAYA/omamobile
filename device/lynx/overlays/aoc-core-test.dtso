@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT
+/*
+ * Everything the Pixel 7a's AoC (audio and sensor DSP) core needs: the GSA
+ * mailbox, Trusty, the AoC System MMU, the three AoC mailboxes and the AoC
+ * node, as device/panther/overlays/aoc-core-test.dtso, with the 7a's AoC
+ * board id and revision. Those are in Google's published tree
+ * (kernel/devices/google/lynx, dts/gs201-lynx-audio.dtsi: aoc-board-id
+ * 0x30501, aoc-board-rev 0x10000). No sound card and no amplifiers here.
+ * The modules stay blacklisted from autoload; omamobile-aoc-start loads them
+ * in order. Paths, not labels, so the base DTB needs no __symbols__.
+ */
+/dts-v1/;
+/plugin/;
+
+&{/trusty} {
+	status = "okay";
+};
+
+&{/soc@0/gsa@17c90000} {
+	status = "okay";
+};
+
+&{/soc@0/sysmmu@1a090000} {
+	status = "okay";
+};
+
+&{/soc@0/mailbox@18300000} {
+	status = "okay";
+};
+
+&{/soc@0/mailbox@18320000} {
+	status = "okay";
+};
+
+&{/soc@0/mailbox@18340000} {
+	status = "okay";
+};
+
+&{/soc@0/aoc@181d0000} {
+	google,board-id = <0x30501>;
+	google,board-rev = <0x10000>;
+	status = "okay";
+};

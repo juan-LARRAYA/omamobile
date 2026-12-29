@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Pixel 8a (akita) bring-up notes
 
-Findings for the Pixel 8a port, newest first. akita shares the zuma SoC (Tensor G3) with the Pixel 8 Pro (husky) and the Pixel 8 (shiba), tracked in [issue #1](https://github.com/derekross/omamobile/issues/1), so the SoC work is shared with [husky's port](../husky/NOTES.md). Facts are marked [V] (checked, with the source) or [I] (an inference to check on a phone). Stage 0 flashed and booted nothing of ours: its only write by hand was a Magisk-patched stock `init_boot_b`, for root on stock, and slot A's five boot images are Google's factory images byte for byte.
+Findings for the Pixel 8a port, newest first. akita shares the zuma SoC (Tensor G3) with the Pixel 8 Pro (husky) and the Pixel 8 (shiba), tracked in [issue #1](https://github.com/omamobile/omamobile/issues/1), so the SoC work is shared with [husky's port](../husky/NOTES.md). Facts are marked [V] (checked, with the source) or [I] (an inference to check on a phone). Stage 0 flashed and booted nothing of ours: its only write by hand was a Magisk-patched stock `init_boot_b`, for root on stock, and slot A's five boot images are Google's factory images byte for byte.
 
 Sources:
 
@@ -67,7 +67,7 @@ UFS with the storage guard (gate c) and Arch on `userdata` (gate d). The steps a
   - `pinfo`, `fips` and `blenv`, whose contents haven't been read [I].
 
   None is on `UFS_RW`, so the guard keeps them read-only, and all are in M2.4's full backup. Since stage 0's clean backup, `mfg_data`, `pinfo`, `fips`, `blenv` and `trusty_userdata` are unchanged, and `trusty_persist` changed (stock ran) [V]. The two Trusty partitions are now in `NV_BACKUP_EXTRA`, as on the Pixel 8 Pro, so `tools/nv-backup --check` shows when Android has written Trusty's storage.
-- **A second retail 8a passed M2.3, M2.4 and M2.6** on the same branch, with the same link, partition map and guard results ([#456](https://github.com/derekross/omamobile/pull/456)).
+- **A second retail 8a passed M2.3, M2.4 and M2.6** on the same branch, with the same link, partition map and guard results ([#456](https://github.com/omamobile/omamobile/pull/456)).
 
 ## 2026-11-03: first light (M1.3) and the console (M1.4)
 
@@ -159,9 +159,9 @@ The descriptor carries no comments; this table is its provenance.
 | Key | Value | Mark | Source |
 | --- | --- | --- | --- |
 | `CODENAME`, `NAME`, `SOC` | akita, Pixel 8a, zuma | [V] | R/ `ro.product.device`, `ro.product.model`, `ro.boot.hardware.platform` |
-| `COMPATIBLE` | `google,zuma-akita` | [V] | husky's upstream style (H/); the board DTS's first compatible, with its binding entry, in [linux-omamobile#192](https://github.com/derekross/linux-omamobile/pull/192) |
+| `COMPATIBLE` | `google,zuma-akita` | [V] | husky's upstream style (H/); the board DTS's first compatible, with its binding entry, in [linux-omamobile#192](https://github.com/omamobile/linux-omamobile/pull/192) |
 | `PACKAGE` | `omamobile-device-akita` | | the package doesn't exist yet; `bin/omamobile initramfs` builds the freestanding helpers when a package has no `omamobile-bootctl.c`, as for husky |
-| `DTB` | `exynos/google/zuma-akita.dtb` | [V] | built from the board DTS in [linux-omamobile#192](https://github.com/derekross/linux-omamobile/pull/192); `bin/omamobile images` packs it ([BRINGUP-M1](BRINGUP-M1.md) M1.1) |
+| `DTB` | `exynos/google/zuma-akita.dtb` | [V] | built from the board DTS in [linux-omamobile#192](https://github.com/omamobile/linux-omamobile/pull/192); `bin/omamobile images` packs it ([BRINGUP-M1](BRINGUP-M1.md) M1.1) |
 | `SOC_COMPATIBLE` | `b0-ipop:0x9865:1:0:1 b1-ipop:0x9865:1:1:1` | [V] | R/ live DT `/soc_compatible`; S/ `zuma-b0-ipop.dts` |
 | `AVB_FOOTERS`, `AVB_ROLLBACK_INDEX`, `AVB_SECURITY_PATCH` | `boot:0x4000000 init_boot:0x800000`, 1791158400, 2026-10-05 | [V] | F/ `vbmeta.img` chain descriptors and the stock footers; R/ `getvar partition-size` |
 | `DTBO_SOURCE`, `DTBO_BOARD_ID`, `DTBO_BOARD_REV` | the empty overlay, 0x40406, 0x10000 | [V] | F/ `dtbo.img` entry 18; R/ `androidboot.dtbo_idx`; G/ `zuma-akita-mp.dts` |

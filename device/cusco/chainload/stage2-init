@@ -1,0 +1,16 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MIT
+# Stage 2, PID 1: show that Linux is alive, then restart after five minutes.
+B=/bin/busybox
+$B mount -t proc proc /proc; $B mount -t sysfs sysfs /sys; $B mount -t devtmpfs dev /dev
+T=tty0; for w in $($B cat /proc/cmdline); do case $w in cusco.con=*) T=${w#cusco.con=};; esac; done
+exec > "/dev/$T" 2>&1
+echo; echo "  OMAMOBILE - MOTOROLA CUSCO - FIRST LIGHT"; echo
+$B uname -a
+echo "CPUs online: $($B grep -c ^processor /proc/cpuinfo) of 8"
+$B grep MemTotal /proc/meminfo
+echo "Disks visible (must be 0): $($B ls /sys/block | $B grep -cE '^(sd|mmcblk|nvme)')"
+i=300
+while [ $i -gt 0 ]; do echo "Restarting in $i s"; $B sleep 10; i=$((i-10)); done
+echo b > /proc/sysrq-trigger
+while :; do $B sleep 60; done

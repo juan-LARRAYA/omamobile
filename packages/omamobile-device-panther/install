@@ -29,7 +29,8 @@ ln -sfn ../omamobile-wifi.service \
 install -Dm644 vendor/udev/rules.d/10-omamobile-storage.rules \
   "$destination/usr/lib/udev/rules.d/10-omamobile-storage.rules"
 for rules in 20-omamobile-gpu-always-on.rules 72-omamobile-feedbackd.rules \
-             70-omamobile-dma-heap.rules 80-omamobile-wlan-mac.rules; do
+             70-omamobile-dma-heap.rules 80-omamobile-wlan-mac.rules \
+             80-omamobile-bt-addr.rules; do
   install -Dm644 "vendor/udev/rules.d/$rules" "$destination/usr/lib/udev/rules.d/$rules"
 done
 install -Dm644 vendor/systemd/network/20-usb-gadget.network \
@@ -49,7 +50,8 @@ install -d "$destination/usr/lib/systemd/system-sleep"
 ln -sfn "$(readlink vendor/systemd/system-sleep/omamobile)" \
   "$destination/usr/lib/systemd/system-sleep/omamobile"
 for conf in omamobile-display.conf omamobile-wifi.conf omamobile-camera.conf \
-            omamobile-max77759.conf omamobile-charger.conf; do
+            omamobile-max77759.conf omamobile-charger.conf \
+            omamobile-bluetooth.conf omamobile-modem.conf omamobile-cpif.conf; do
   install -Dm644 "vendor/modprobe.d/$conf" "$destination/usr/lib/modprobe.d/$conf"
 done
 # The AoC (audio and sensor DSP), as on the Pixel 7 Pro: its modules never
@@ -70,12 +72,30 @@ done
 install -d "$destination/usr/lib/systemd/system/timers.target.wants"
 ln -sfn ../omamobile-camera.timer \
   "$destination/usr/lib/systemd/system/timers.target.wants/omamobile-camera.timer"
+# Bluetooth, as on the Pixel 7 Pro (BLUETOOTH-PLAN BT2, BT3): the BCM4389
+# needs btbcm.patchram_nowait to finish its firmware download, and it comes
+# up with a placeholder address until omamobile-bt-addr gives it the one the
+# bootloader leaves in the device tree. udev starts that per controller, so
+# there is no wants link and nothing runs on a phone without the chip.
+install -Dm755 bin/omamobile-bt-addr "$destination/usr/bin/omamobile-bt-addr"
+install -Dm644 "vendor/systemd/system/omamobile-bt-addr@.service" \
+  "$destination/usr/lib/systemd/system/omamobile-bt-addr@.service"
 install -Dm644 vendor/modprobe.d/omamobile-fingerprint.conf \
   "$destination/usr/lib/modprobe.d/omamobile-fingerprint.conf"
 install -Dm644 vendor/NetworkManager/conf.d/10-omamobile-usb.conf \
   "$destination/usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf"
 install -Dm644 device.conf \
   "$destination/usr/share/omamobile/device.conf"
+# The modem's SIT RIL policy, the Pixel 7 Pro's (device/panther/MODEM-PLAN.md):
+# sitd needs the modem's unit, waits for the CP to be ONLINE, and takes the
+# 7 Pro's defaults. Nothing enables the modem or sitd: they start by hand
+# until the boot target is wanted.
+install -Dm644 vendor/systemd/system/omamobile-sitd.service.d/10-device-modem.conf \
+  "$destination/usr/lib/systemd/system/omamobile-sitd.service.d/10-device-modem.conf"
+install -Dm644 vendor/systemd/system/omamobile-sitd.service.d/20-cp-online.conf \
+  "$destination/usr/lib/systemd/system/omamobile-sitd.service.d/20-cp-online.conf"
+install -Dm644 vendor/omamobile/modem-sit.conf.d/50-panther.conf \
+  "$destination/usr/lib/omamobile/modem-sit.conf.d/50-panther.conf"
 install -Dm644 etc/omamobile-mirrorlist \
   "$destination/etc/pacman.d/omamobile-mirrorlist"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-panther/LICENSE"

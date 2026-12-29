@@ -253,6 +253,8 @@ setup_root() {
   setup_props
 }
 
+# Execs the program, so $! of a call with & is the program itself and a TERM
+# reaches it. A foreground call needs a subshell of its own.
 run_in_chroot() {
   local extra_env=("$@")
   # Handled by caller passing env vars then '--' then cmd
@@ -266,7 +268,7 @@ run_in_chroot() {
       env_args+=("$a")
     fi
   done
-  env -i \
+  exec env -i \
     PATH=/vendor/bin:/system/bin \
     LD_LIBRARY_PATH=/vendor/lib64:/system/lib64 \
     LD_PRELOAD=/usr/lib/omamobile-fp-shim-r8q.so \
@@ -279,16 +281,24 @@ run_in_chroot() {
 QSEECOMP_PID=""
 BRIDGE_PID=""
 
+# TERM to one child, then up to 10 s for it to go. Both children together stay
+# below the unit's TimeoutStopSec=30; what is left dies with the namespace.
+stop_child() {
+  local name=$1 pid=$2 i
+  [[ -n $pid ]] || return 0
+  kill -TERM "$pid" 2>/dev/null || return 0
+  for ((i = 0; i < 100; i++)); do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  say "$name still running after 10 s"
+}
+
 cleanup() {
+  trap '' TERM INT
   rm -f "$UIDIR/state.json" "$UIDIR/state.json.new"
-  if [[ -n $BRIDGE_PID ]]; then
-    kill -TERM "$BRIDGE_PID" 2>/dev/null || true
-    wait "$BRIDGE_PID" 2>/dev/null || true
-  fi
-  if [[ -n $QSEECOMP_PID ]]; then
-    kill -TERM "$QSEECOMP_PID" 2>/dev/null || true
-    wait "$QSEECOMP_PID" 2>/dev/null || true
-  fi
+  stop_child bridge "$BRIDGE_PID"
+  stop_child qseecomd "$QSEECOMP_PID"
 }
 
 start_qseecomd() {
@@ -313,14 +323,17 @@ start_qseecomd() {
 
 inner_main() {
   local cmd=$1 stage=${2:-bridge}
-  trap cleanup EXIT TERM INT
+  # A stop exits, so one that comes during the start does not go on to the
+  # bridge; the EXIT trap then stops the children in order.
+  trap 'exit 0' TERM INT
+  trap cleanup EXIT
   setup_root
   start_qseecomd
 
   case "$cmd" in
     probe)
       say "running omamobile-fp-bridge-r8q --probe..."
-      run_in_chroot -- /usr/lib/omamobile-fp-bridge-r8q --probe
+      (run_in_chroot -- /usr/lib/omamobile-fp-bridge-r8q --probe)
       ;;
     start)
       if [[ $stage == qseecomd ]]; then
@@ -364,7 +377,11 @@ case "$CMD" in
       fi
       (set -o noclobber; umask 077; echo "$(date -Is 2>/dev/null || date) pid $$" > "$RUN/qseecomd-started") 2>/dev/null ||
         die "qseecomd already started this boot: a new start needs a reboot"
-      OMAMOBILE_FP_IN_NS=1 exec unshare --mount --pid --fork --mount-proc "$0" "$@"
+      # systemd signals only this process (KillMode=mixed); unshare hands
+      # TERM on to our PID 1, whose traps stop the stack in order.
+      fwd=()
+      unshare --help 2>/dev/null | grep -c -- '--forward-signals' >/dev/null && fwd=(--forward-signals)
+      OMAMOBILE_FP_IN_NS=1 exec unshare --mount --pid --fork --kill-child "${fwd[@]}" --mount-proc "$0" "$@"
     fi
     ;;
   *)

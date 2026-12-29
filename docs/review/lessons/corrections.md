@@ -3,6 +3,71 @@
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **C-77 (2026-12-24). Our earlier review of #1419 said nothing links into the
+  plan it shortens;** NOTES linked a line range in it. *Lesson:* "nothing links
+  here" is checked for line anchors and section numbers too, not only for
+  headings: `git grep -n '<FILE>.md\|§[0-9]' -- device/<x>` before a plan is
+  shortened. *From:* #1419, round 98.
+- **C-76 (2026-12-24). We told #931's author that dropping #1102's commits
+  would make the PR ready;** its own commits conflict with main in three files
+  that other device packages had touched since. *Lesson:* "the rebase clears
+  the conflict" is simulated before we say it: `git merge-tree --write-tree
+  --merge-base=<old base commit> origin/main <head>`, with each resolution in
+  the review. Extends L-556 and L-644. *From:* #931, round 98.
+- **C-75 (2026-12-23). Several rounds left #1184's comparison on the 7 Pro's
+  own Google files to the maintainer, as something a review couldn't run;** the
+  factory images were already on the reviewing machine, and the run took about
+  two minutes. *Lesson:* before deferring a comparison on Google's files, look
+  for the owner's factory images as well as for unpacked libraries, take the
+  file out of the image read-only (`debugfs`), run both tools in a scratch
+  directory, `diff -r`, and delete the extracted files; nothing of them goes
+  into the review. *From:* #1184, round 97.
+- **C-74 (2026-12-23). Round 82's phone test for #1306 said `systemctl start
+  --no-block omamobile-wifi` after unloading the drivers;** the unit was
+  already active, so the start does nothing and the step tests nothing.
+  *Lesson:* for each `systemctl start X` in a phone test, `grep
+  RemainAfterExit` in X's unit; if it is set and the unit ran at boot, write
+  `restart`, unless AGENTS.md forbids restarting that unit. *From:* #1306,
+  rounds 82 and 97.
+- **C-73 (2026-12-23). Round 96 asked #1001's author to set `LC_ALL=C` on the
+  command whose error text the script matches;** the script already exported it
+  on line 15, and the review had read only the function. *Lesson:* a script
+  that matches a command's words does need `LC_ALL=C`, but before asking for an
+  environment setting, `grep -n '<VAR>' <script>` over the whole file, and run
+  the case with a stand-in that depends on it. *From:* #1001, rounds 96 and 97.
+- **C-72 (2026-12-23). Round 91 told #1486's author that an override file's
+  last line without a newline is lost;** the review had tested `printf ... |
+  while read` and missed the `grep -v` between them, which adds the newline.
+  *Lesson:* a finding about a stream is reproduced with every stage of the real
+  pipeline before it is posted. *From:* #1486, rounds 91 and 96.
+- **C-71 (2026-12-23). Round 95's review of #1355 was posted 13 hours after a
+  contributor's data point on the very decision it asked about, and asked for a
+  description fix already made.** *Lesson:* every comment newer than the
+  review's reading is read again just before posting: compare the PR's
+  `updated_at` and its newest comment's time with the time the thread was read
+  (`tools/review-round check` does this). Extends C-51. *From:* #1355, rounds
+  95 and 96.
+- **C-70 (2026-12-23). Rounds 67 to 87 asked #1009's author for a phone run of
+  "a late PIN after the 122 s";** systemd gives the polkit question 25 s, so
+  that case could not occur, and the page showed the wrong message for the one
+  that does. *Lesson:* a time limit in our own wrapper around an authorization
+  prompt is checked against the limits of the layers below it. For a `timeout N
+  systemctl start` behind polkit, read `bus-polkit.c` at the packaged systemd
+  version for the call's timeout (0 means the bus default of 25 s), and make
+  the test's stand-in print what `systemctl` prints at that limit. Extends
+  L-1126 and L-440. *From:* #1009, rounds 67 to 96.
+- **C-69 (2026-12-21). Round 92 told #1519's author that a hardware keyboard
+  could still type to filter, from the name `Util.editsFilter`;** its body
+  returns false without text and accepts only Backspace and Ctrl+U. *Lesson:*
+  before a draft says what a key or event does, read the handler down to the
+  helper's own lines: `bsdtar -xOf <signed package> <file> | grep -A12
+  'function <helper>'`. Extends C-30 and C-41. *From:* #1519, rounds 92 and 94.
+- **C-68 (2026-12-21). Round 92 told kernel #442's author that the S2MPG12 is
+  on cheetah alone;** panther and lynx have it enabled and felix has it
+  disabled, so the new MFD cell logs a warning on two more phones. *Lesson:*
+  "only cheetah has PMIC X" is read from each board's DTS on the merge base:
+  `git grep -n '"samsung,<pmic>-pmic"' <base> -- arch/arm64/boot/dts`, then the
+  `status` in each hit. Extends L-1066. *From:* kernel #442, rounds 92 and 94.
 - **C-67 (2026-11-28). Round 70 told #1103's author that AF_ALG serves
   cryptsetup's LUKS2 keyslot area and that without it cryptsetup would fall
   back to dm-crypt;** with the OpenSSL backend that both Alpine's and Arch's
@@ -290,3 +355,65 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   consumers (`grep -rn '<id>'` over Omarchy's shell and ours); name what
   actually listens and what starts it. Extends L-31 and L-229. *From:* #571,
   round 49.
+- **C-1 (2026-10-22). We blamed the 30 s unused-regulator cleanup for the
+  felix cover touch's dead rails (issue #3).** We have no S2MPG12 regulator
+  driver at all (cheetah's `s2mpg12-pmic` node is RTC and interrupt masks
+  only, and disabled), so nothing in Linux can turn those LDOs off: the rails
+  are off as ABL left them. *Lesson:* before blaming a kernel mechanism,
+  check the driver for it is actually bound on that device
+  (`/sys/kernel/debug/regulator/regulator_summary`, the DT node's status).
+- **C-2 (2026-10-23). C-1 said cheetah's `s2mpg12-pmic` node is disabled;
+  that is true of the DTS, but the `suspend-pmic-test` overlay in cheetah's
+  `DTB_OVERLAYS` enables it.** C-1's conclusion (no regulator driver, so no
+  Linux cleanup of those LDOs) still stood then. *Lesson:* L-49. *From:*
+  kernel #27.
+- **C-3 (2026-10-24). L-88 said husky's DWC3 cycle hung `device_shutdown`
+  under `reboot-to`; it didn't.** The laptop's log shows the gadget left at
+  the unbind and never returned: the phone froze at the bind, so the fallback
+  never ran (#23 tests 23-28). L-88's rule stands, but a freeze that stops
+  every CPU defeats every software dead-man, sysrq included. *Lesson:* for a
+  step that can freeze the SoC, only the buttons or a hardware watchdog left
+  unfed bring it back; the runbook says so and is run attended. *From:*
+  kernel #33, round 10.
+- **C-4 (2026-10-24). Round 9 told #35's author that LDO11M-LDO13M are CPU
+  cluster rails; LDO13M is the TPU rail** (`L13M_VDD_TPU_M`), and our wording
+  went into a commit message. *Lesson:* a fact we hand a contributor for a
+  commit needs the line-level source we'd ask of them. *From:* kernel #35,
+  round 10.
+- **C-5 (2026-10-26). Round 11 asked kernel #48's author for `Assisted-by:
+  AGENT_NAME:MODEL_VERSION`; the `coding-assistants.rst` on `omamobile` gives
+  `Assisted-by: LLM [TOOL1] [TOOL2]`,** which the author used. *Lesson:*
+  quote kernel process docs from the branch the PR targets (`git show
+  github/omamobile:Documentation/process/…`), not from memory. Extends C-4.
+  *From:* kernel #48, round 12.
+- **C-6 (2026-10-26). Round 11's request that `aoc-stage s2mpu` require
+  `cycle` and a `tzpc` restore was wrong.** raven's AUDIO-PLAN R2.1c/d record
+  both DTZPC SMCs hanging the SoC, and R2.1g makes the read safe through the
+  `pd` stage. *Lesson:* L-147. *From:* #22, round 12.
+- **C-7 (2026-10-27). Round 12 told kernel #9's author to boot with
+  `pd_ignore_unused` and read `pm_genpd_summary` to see whether a warm reset
+  re-powers the gs101 domains; on 7.3 that can't answer it.** The flag only
+  skips `genpd_power_off_unused()`; genpd's `of_genpd_sync_state()` still
+  powers off every unused domain of the provider early in boot, so the
+  summary reads "off" either way. The contributor answered the question with
+  each domain's `active_time` in `debugfs/pm_genpd/`, which starts from the
+  STATUS the driver reads at probe. *Lesson:* when we prescribe a test
+  through a kernel parameter, read what it does in the tree the PR targets
+  before posting it, and say which observable answers the question. L-135
+  corrected in place. Extends C-5. *From:* kernel #9, round 20.
+- **C-8 (2026-10-27). Our 2026-10-26 comments on issue #36 accepted a
+  contributor's reading of stock's log, "the very first cold cycle already
+  passes auth", and built a request on it; the vendor driver's sequence
+  contradicts it.** cnss2's probe powers the chip on, enumerates it and
+  powers it off before the first BHI, and `wlan_buck_enable` logs on every
+  power-on, so the first cycle in the log is the probe's and the auth most
+  likely came from the second. No existing lesson was wrong; the gap was
+  that no lesson asked for the re-derivation. *Lesson:* L-204 (with L-203
+  for the rail history the read needed). *From:* issue #36, round 21.
+- **C-9 (2026-10-27). Our 2026-10-26 comment on issue #36 said lynx has no
+  BT_EN, XO-clock or bootstrap GPIO, after reading only the Wi-Fi node.**
+  Stock's Bluetooth node names the Wi-Fi buck pin as its `xo-clk-gpio`, reads
+  WLAN_EN and powers the chip's Bluetooth side before the first Wi-Fi load.
+  *Lesson:* a pin's role is read from every stock DT node that names it
+  (`grep -rn` the pin across the device's DTs, then each consumer's driver).
+  Extends L-94 and L-190. *From:* issue #36, round 22.

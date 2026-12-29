@@ -207,7 +207,7 @@ Item {
     try { payload = JSON.parse(payloadJson || "{}") } catch (e) { payload = ({}) }
     var gesture = payload.gesture === true
     query = typeof payload.query === "string" ? payload.query : ""
-    refreshApps()
+    if (!gesture || query !== "" || apps.length === 0) refreshApps()
     opened = true
     focusInputOnShow = payload.focus === true
     focusDrawer()
@@ -361,7 +361,7 @@ Item {
   function settleTo(open, speed) {
     settle.stop()
     var to = open ? 1 : 0
-    var ms = LauncherModel.settleMs((to - progress) * travel, travel, speed)
+    var ms = Style.duration(LauncherModel.settleMs((to - progress) * travel, travel, speed))
     settle.toOpen = open
     if (ms <= 0) {
       progress = to

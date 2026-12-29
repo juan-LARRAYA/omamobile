@@ -20,9 +20,11 @@
 # (gone at reboot) is written just before the firmware write and never removed
 # by a failure: the AoC starts once per boot, so a start after a failed one
 # (systemctl start, a hand run, --retry) is refused until the next reboot. A kernel without the AoC
-# node does nothing. The speaker levels are not set here: the UCM profile
-# stays at the 7 Pro's "media" stage (digital 737, analog 10).
-#   omamobile-husky-aoc-start [--retry]
+# node does nothing. A restart of the phone in the middle of this is no hang:
+# the unit's ExecStopPost (--stopped) then removes the marker. The speaker
+# levels are not set here: the UCM profile stays at the 7 Pro's "media" stage
+# (digital 737, analog 10).
+#   omamobile-husky-aoc-start [--retry | --stopped]
 set -uo pipefail
 
 state=/var/lib/omamobile
@@ -43,9 +45,21 @@ fi
 
 log() { echo "omamobile-husky-aoc: $*"; }
 
+# ExecStopPost. Exit 143 is the trap below: this run wrote the marker, and the
+# driver call it was in returned after the SIGTERM. systemd calls a start that
+# ran into TimeoutStartSec "timeout" whatever its exit status, and a stop that
+# ended in SIGKILL "timeout" or "signal": those keep the marker.
+stopped() {
+  [[ ${SERVICE_RESULT:-} == exit-code && ${EXIT_STATUS:-} == 143 && -e $marker ]] || return 0
+  finish
+  log "stopped during the bring-up (not a hang); the next boot starts the AoC"
+}
+finish() { rm -f "$marker"; sync -f "$state" 2>/dev/null || sync; }
+
 for arg; do
   case $arg in
     --retry) rm -f "$marker" ;;
+    --stopped) stopped; exit 0 ;;
     *) log "unknown argument $arg"; exit 2 ;;
   esac
 done
@@ -90,11 +104,13 @@ if [[ -z $fw ]]; then
   exit 1
 fi
 
+# bash runs this only once the current command has returned, so a driver call
+# that never does still ends in systemd's SIGKILL.
+trap 'exit 143' TERM
 mkdir -p "$state"
 date -Is > "$marker"
 sync -f "$marker" 2>/dev/null || sync
 
-finish() { rm -f "$marker"; sync -f "$state" 2>/dev/null || sync; }
 fail() { log "$*"; finish; exit 1; }
 
 load() { modprobe -i "$@" || fail "modprobe $* failed"; }

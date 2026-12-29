@@ -1,0 +1,588 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Run a round of pull request reviews (docs/review/README.md).
+
+  new                  start the next round: a folder and the list of open PRs
+  list [--all]         the PRs with something new since a maintainer's review
+                       (--since 2026-12-23: only those with activity since then)
+  group G NAME...      give reviewer G these PRs (G/list.tsv)
+  drafts [NAME...]     take the draft comments and squash texts from the reviews;
+                       run it again when a review changes (--force: over your edits)
+  check NAME...        has the PR moved, or has anyone commented, since?
+  seen NAME...         you read what is new and the review still holds
+  post NAME... [--go]  post the drafts as GitHub reviews
+  merge NAME... [--go] merge PRs a maintainer approved and CI passed
+  ci NAME... [--go]    approve CI runs that wait for a maintainer
+  slot CMD...          run a heavy build in one of two slots on this machine
+
+NAME is a repository's letter code and the PR number: om-12 (omamobile),
+k-12 (linux-omamobile), i-12 (installer), web-12 (website), cam-12, tel-12,
+pho-12 and msg-12 (the apps). post, merge and ci only say what they would do
+unless --go is given. Rounds live in .worktrees/rN of the main checkout, or
+in $OMAMOBILE_REVIEW_DIR; --round N picks one (default: the newest).
+"""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+ORG = "omamobile"
+REPOS = {"om": "omamobile", "k": "linux-omamobile", "i": "omamobile-installer",
+         "web": "omamobile-website", "cam": "omacam", "tel": "omatel",
+         "pho": "omaphone", "msg": "omamessages"}
+CODES = {repo: code for code, repo in REPOS.items()}
+# These have CI on every PR; the others are merged on --tests-passed.
+WITH_CI = ("om", "k", "i")
+NAME = re.compile(r"(%s)-([0-9]+)" % "|".join(REPOS))
+KINDS = {"approve": "APPROVE", "request changes": "REQUEST_CHANGES", "comment": "COMMENT"}
+# What a public comment must never carry.
+PRIVATE = {
+    "a MAC address": r"\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\b",
+    "a 15-digit number (an IMEI?)": r"\b[0-9]{15}\b",
+    "a path on your machine": r"/home/[A-Za-z]|\.worktrees/",
+}
+QUERY = """query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r){
+pullRequests(states:OPEN,first:50,after:$c){pageInfo{hasNextPage endCursor} nodes{
+number title createdAt isDraft mergeable additions changedFiles headRefOid author{login}
+commits(last:1){nodes{commit{statusCheckRollup{state}}}}
+reviews(last:40){nodes{author{login} submittedAt commit{oid}}}
+timelineItems(last:40,itemTypes:[ISSUE_COMMENT,HEAD_REF_FORCE_PUSHED_EVENT,READY_FOR_REVIEW_EVENT]){
+nodes{... on IssueComment{author{login} createdAt} ... on HeadRefForcePushedEvent{createdAt}
+... on ReadyForReviewEvent{createdAt}}}}}}}"""
+
+
+def die(msg):
+    sys.exit(f"review-round: {msg}")
+
+
+def now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def gh(*args, body=None, tries=4):
+    """gh api's JSON. Only reads are repeated: a write may have gone through."""
+    cmd = ["gh", "api", *args]
+    if body is not None:
+        cmd += ["--input", "-"]
+        tries = 1
+    for i in range(tries):
+        r = subprocess.run(cmd, capture_output=True, text=True,
+                           input=json.dumps(body) if body is not None else None,
+                           stdin=subprocess.DEVNULL if body is None else None)
+        if r.returncode == 0:
+            return json.loads(r.stdout) if r.stdout.strip() else {}
+        if i + 1 < tries:
+            time.sleep(float(os.environ.get("REVIEW_ROUND_WAIT", 3)) * (i + 1))
+    raise RuntimeError((r.stderr or r.stdout).strip()[:400] or "gh api failed")
+
+
+def pages(path):
+    """Every item of a paginated list."""
+    out, n = [], 1
+    while True:
+        part = gh(f"{path}{'&' if '?' in path else '?'}per_page=100&page={n}")
+        out += part
+        if len(part) < 100:
+            return out
+        n += 1
+
+
+def base_dir():
+    env = os.environ.get("OMAMOBILE_REVIEW_DIR")
+    if env:
+        return Path(env)
+    here = Path(__file__).resolve().parent
+    common = subprocess.run(["git", "-C", str(here), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                            capture_output=True, text=True, check=True).stdout.strip()
+    return Path(common).parent / ".worktrees"
+
+
+def split_name(name):
+    m = NAME.fullmatch(name)
+    if not m:
+        die(f"{name}: not a PR name (om-12, k-12, cam-12 ...)")
+    return m[1], int(m[2]), f"repos/{ORG}/{REPOS[m[1]]}"
+
+
+class Round:
+    def __init__(self, number):
+        base = base_dir()
+        nums = sorted(int(p.name[1:]) for p in base.glob("r[0-9]*") if p.name[1:].isdigit())
+        if number is None and not nums:
+            die("no round yet: tools/review-round new")
+        self.dir = base / f"r{number if number is not None else nums[-1]}"
+        self.file = self.dir / "round.json"
+        if not self.file.exists():
+            die(f"{self.dir} was not made by this tool")
+        self.data = json.loads(self.file.read_text())
+
+    def save(self):
+        tmp = self.file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, indent=1) + "\n")
+        tmp.replace(self.file)
+
+    def pr(self, name):
+        split_name(name)
+        if name not in self.data["prs"]:
+            die(f"{name} is not in {self.dir.name}'s list")
+        return self.data["prs"][name]
+
+    def review(self, name):
+        found = [f for f in self.dir.glob(f"*/{name}.md") if f.parent.name != "post"]
+        if len(found) != 1:
+            die(f"{name}: {len(found)} review files in {self.dir}, want one")
+        return found[0].read_text()
+
+
+def activity(p, maintainers):
+    """(is new, the maintainers' last word, the newest other activity)."""
+    author = (p["author"] or {}).get("login", "")
+    # A maintainer's word on their own PR is the author's, not a review.
+    deciders = maintainers - {author}
+    said, other, reviewed = "", p["createdAt"], None
+    for r in p["reviews"]["nodes"]:
+        who, when = (r["author"] or {}).get("login", ""), r["submittedAt"] or ""
+        if who in deciders:
+            if when >= said:
+                said, reviewed = when, (r["commit"] or {}).get("oid")
+        else:
+            other = max(other, when)
+    for t in p["timelineItems"]["nodes"]:
+        when = t.get("createdAt") or ""
+        who = (t.get("author") or {}).get("login", "") if "author" in t else author
+        if who not in deciders:
+            other = max(other, when)
+    # A push keeps its commits' old dates, so compare the head itself too.
+    moved = reviewed is not None and reviewed != p["headRefOid"]
+    return other > said or moved, said, other
+
+
+def collect_repo(repo, maintainers):
+    rows, cursor = {}, None
+    while True:
+        args = ["graphql", "-f", "query=" + QUERY, "-f", "o=" + ORG, "-f", "r=" + repo]
+        if cursor:
+            args += ["-f", "c=" + cursor]
+        d = gh(*args)["data"]["repository"]["pullRequests"]
+        for p in d["nodes"]:
+            new, said, other = activity(p, maintainers)
+            ci = (p["commits"]["nodes"][0]["commit"]["statusCheckRollup"] or {}).get("state", "none")
+            rows[f"{CODES[repo]}-{p['number']}"] = {
+                "repo": repo, "number": p["number"], "author": (p["author"] or {}).get("login", ""),
+                "draft": p["isDraft"], "mergeable": p["mergeable"], "added": p["additions"],
+                "files": p["changedFiles"], "said": said, "other": other, "ci": ci, "new": new,
+                "title": " ".join(p["title"].split()), "head": p["headRefOid"]}
+        if not d["pageInfo"]["hasNextPage"]:
+            return rows
+        cursor = d["pageInfo"]["endCursor"]
+
+
+def find_maintainers():
+    env = os.environ.get("OMAMOBILE_REVIEW_MAINTAINERS")
+    if env:
+        return set(env.split())
+    try:
+        return {m["login"] for m in gh(f"orgs/{ORG}/teams/maintainers/members")}
+    except RuntimeError as e:
+        die(f"can't read the maintainers team ({e}).\n"
+            "Run gh auth refresh -s read:org, or set OMAMOBILE_REVIEW_MAINTAINERS=\"login login\"")
+
+
+def cmd_new(a):
+    start = now()
+    maintainers = find_maintainers()
+    with ThreadPoolExecutor(len(REPOS)) as ex:
+        prs = {k: v for rows in ex.map(lambda r: collect_repo(r, maintainers), CODES) for k, v in rows.items()}
+    base = base_dir()
+    nums = [int(p.name[1:]) for p in base.glob("r[0-9]*") if p.name[1:].isdigit()]
+    n = a.round if a.round is not None else max(nums, default=0) + 1
+    d = base / f"r{n}"
+    try:
+        d.mkdir(parents=True)
+    except FileExistsError:
+        die(f"{d} exists")
+    for p in prs.values():
+        p["seen"] = start
+    (d / "round.json").write_text(json.dumps(
+        {"round": n, "collected": start, "maintainers": sorted(maintainers), "prs": prs}, indent=1) + "\n")
+    print(f"{d}: {len(prs)} open PRs, {sum(p['new'] for p in prs.values())} with something new")
+
+
+def row(p):
+    return "\t".join(map(str, (
+        p["repo"], p["number"], p["author"], "draft" if p["draft"] else "-", p["mergeable"], p["added"],
+        p["files"], p["said"][:16], p["other"][:16], p["ci"], "NEW" if p["new"] else "waits", p["title"], p["head"])))
+
+
+def cmd_list(a):
+    r = Round(a.round)
+    for name, p in sorted(r.data["prs"].items(), key=lambda x: (x[1]["repo"], x[1]["number"])):
+        if (a.all or p["new"]) and p["other"] >= a.since:
+            print(name + "\t" + row(p))
+
+
+def cmd_group(a):
+    r = Round(a.round)
+    if not re.fullmatch(r"[a-z]", a.group):
+        die("a group is one letter")
+    rows = [row(r.pr(n)) for n in a.names]
+    for f in r.dir.glob("*/list.tsv"):
+        if f.parent.name != a.group:
+            taken = {tuple(line.split("\t")[:2]) for line in f.read_text().splitlines()}
+            for n in a.names:
+                if (r.pr(n)["repo"], str(r.pr(n)["number"])) in taken:
+                    die(f"{n} is already in group {f.parent.name}")
+    d = r.dir / a.group
+    d.mkdir(exist_ok=True)
+    (d / "list.tsv").write_text("\n".join(rows) + "\n")
+    print(f"{d}: {len(rows)} PRs")
+
+
+def sections(text):
+    out = {}
+    for part in re.split(r"^## ", text, flags=re.M)[1:]:
+        head, _, body = part.partition("\n")
+        out[head.strip().lower()] = body.strip()
+    return out
+
+
+def section(text, start):
+    return next((v for k, v in sections(text).items() if k.startswith(start)), "")
+
+
+def review_line(text, label):
+    m = re.search(rf"^{label}:[ \t]*(.+)$", section(text, "verdict"), flags=re.M)
+    return m[1].strip().rstrip(".").lower() if m else ""
+
+
+def digest(text):
+    return hashlib.sha256(text.strip().encode()).hexdigest()
+
+
+# What the review file holds, and where drafts puts it.
+TAKEN = {"post": ("draft comment", ".md"), "sq": ("squash", ".txt")}
+
+
+def taken(r, name):
+    """The digests of the texts drafts last took from this review."""
+    return r.data.setdefault("taken", {}).setdefault(name, {})
+
+
+def stale(r, name, sub):
+    """Why the text in post/ or sq/ isn't the one to use, or ''."""
+    if taken(r, name).get(sub) == digest(section(r.review(name), TAKEN[sub][0])):
+        return ""
+    return f"the review's {TAKEN[sub][0]} changed since it was taken to {sub}/ (run drafts, and read it)"
+
+
+def cmd_drafts(a):
+    r = Round(a.round)
+    bad = 0
+    files = [f for f in sorted(r.dir.glob("[a-z]/*.md")) if NAME.fullmatch(f.stem)]
+    missing = set(a.names) - {f.stem for f in files}
+    if missing:
+        die("no review file for " + ", ".join(sorted(missing)))
+    for sub in TAKEN:
+        (r.dir / sub).mkdir(exist_ok=True)
+    for f in files:
+        if a.names and f.stem not in a.names:
+            continue
+        text, was = f.read_text(), taken(r, f.stem)
+        kind = review_line(text, "Review")
+        problems, notes = [], []
+        if not section(text, "draft comment"):
+            problems.append("no draft comment")
+        if kind not in KINDS:
+            problems.append("no usable Review: line")
+        for sub, (start, ext) in TAKEN.items():
+            new, out = section(text, start), r.dir / sub / f"{f.stem}{ext}"
+            old = out.read_text().strip() if out.exists() else ""
+            if not new:
+                continue
+            # Edited: the file is neither what was last taken nor what the review says now.
+            if old and old != new and digest(old) != was.get(sub) and not a.force:
+                if was.get(sub) == digest(new):
+                    notes.append(f"kept your edited {sub}/{out.name}")
+                else:
+                    problems.append(f"both {sub}/{out.name} and the review changed: put your edit in the review, "
+                                    f"then: drafts --force {f.stem}")
+                continue
+            if old != new:
+                out.write_text(new + "\n")
+                notes += [f"updated {sub}/{out.name}"] if old else []
+            was[sub] = digest(new)
+        bad += bool(problems)
+        print(f"{f.stem}\t{kind or '-'}\t{'; '.join(problems + notes) or 'ok'}")
+    r.save()
+    return 1 if bad else 0
+
+
+def state(name):
+    _, num, repo = split_name(name)
+    p = gh(f"{repo}/pulls/{num}")
+    for _ in range(3):
+        if p["mergeable"] is not None or p["state"] != "open":
+            break
+        time.sleep(float(os.environ.get("REVIEW_ROUND_WAIT", 3)))
+        p = gh(f"{repo}/pulls/{num}")
+    return p
+
+
+def news(name, pr, me):
+    """What happened to the PR since it was read: a list of reasons, and its state."""
+    _, num, repo = split_name(name)
+    p = state(name)
+    out = []
+    if p["state"] != "open":
+        out.append("it is closed")
+    if p["head"]["sha"] != pr["head"]:
+        out.append(f"new commits: {pr['head'][:12]} is now {p['head']['sha'][:12]}")
+    since = pr["seen"]
+    for c in pages(f"{repo}/issues/{num}/comments?since={since}"):
+        if c["user"]["login"] != me and c["created_at"] > since:
+            out.append(f"{c['user']['login']} commented at {c['created_at']}")
+    for c in pages(f"{repo}/pulls/{num}/comments?since={since}"):
+        if c["user"]["login"] != me and c["created_at"] > since:
+            out.append(f"{c['user']['login']} commented on the code at {c['created_at']}")
+    for v in pages(f"{repo}/pulls/{num}/reviews"):
+        if v["user"]["login"] != me and (v.get("submitted_at") or "") > since:
+            out.append(f"{v['user']['login']} reviewed it at {v['submitted_at']}")
+    return out, p
+
+
+def whoami():
+    return gh("user")["login"]
+
+
+def each(names, fn):
+    """Run fn on every name, report every failure, and return how many failed."""
+    failed = 0
+    for n in dict.fromkeys(names):
+        try:
+            print(f"{n}: {fn(n)}", flush=True)
+        except (RuntimeError, LookupError) as e:
+            failed += 1
+            print(f"{n}: STOPPED, {e}", flush=True)
+    return 1 if failed else 0
+
+
+def cmd_check(a):
+    r, me = Round(a.round), whoami()
+
+    def one(n):
+        out, _ = news(n, r.pr(n), me)
+        if out:
+            raise RuntimeError("; ".join(out))
+        return "as reviewed"
+    return each(a.names, one)
+
+
+def cmd_seen(a):
+    r = Round(a.round)
+
+    def one(n):
+        pr, when = r.pr(n), now()
+        pr["head"], pr["seen"] = state(n)["head"]["sha"], when
+        r.save()
+        return f"read up to {when}, head {pr['head'][:12]}"
+    return each(a.names, one)
+
+
+def cmd_post(a):
+    r, me = Round(a.round), whoami()
+
+    def one(n):
+        pr, text = r.pr(n), r.review(n)
+        if pr.get("posted"):
+            return f"already posted ({pr['posted']})"
+        kind = review_line(text, "Review")
+        if kind not in KINDS:
+            raise RuntimeError("the review file has no usable Review: line")
+        post = r.dir / "post" / f"{n}.md"
+        body = post.read_text().strip() if post.exists() else ""
+        if not body:
+            raise RuntimeError("no draft in post/ (run drafts)")
+        if why := stale(r, n, "post"):
+            raise RuntimeError(why)
+        for what, pattern in PRIVATE.items():
+            if re.search(pattern, body):
+                raise RuntimeError(f"the draft holds {what}")
+        out, p = news(n, pr, me)
+        if out:
+            raise RuntimeError("; ".join(out) + " (read it, fix the review, then: seen)")
+        note = ""
+        if p["user"]["login"] == me and kind != "comment":
+            kind, note = "comment", " (your own PR takes only a comment)"
+        if not a.go:
+            return f"would post: {kind}{note}, {len(body.split())} words"
+        _, num, repo = split_name(n)
+        gh(f"{repo}/pulls/{num}/reviews", body={"commit_id": p["head"]["sha"], "event": KINDS[kind], "body": body})
+        pr["posted"] = f"{kind}, {now()}"
+        r.save()
+        return f"posted: {kind}{note}"
+    return each(a.names, one)
+
+
+def ci_result(repo, sha):
+    """'' when every check on sha passed, else what stands in the way."""
+    runs, n = [], 1
+    while True:
+        part = gh(f"{repo}/commits/{sha}/check-runs?filter=latest&per_page=100&page={n}")["check_runs"]
+        runs += part
+        if len(part) < 100:
+            break
+        n += 1
+    bad = sorted({c["name"] for c in runs if c["status"] == "completed"
+                  and c["conclusion"] not in ("success", "skipped", "neutral")})
+    wait = sorted({c["name"] for c in runs if c["status"] != "completed"})
+    if bad:
+        return "CI failed: " + ", ".join(bad)
+    if wait:
+        return "CI is still running: " + ", ".join(wait)
+    if not any(c["conclusion"] == "success" for c in runs):
+        return "no CI result on this head"
+    return ""
+
+
+def cmd_merge(a):
+    r = Round(a.round)
+    maintainers = set(r.data["maintainers"])
+
+    def one(n):
+        code, num, repo = split_name(n)
+        r.pr(n)
+        p = state(n)
+        sha = p["head"]["sha"]
+        if p.get("merged"):
+            return "already merged"
+        if p["state"] != "open" or p["draft"]:
+            raise RuntimeError("it is a draft" if p["state"] == "open" else "it is closed")
+        last = {}
+        for v in pages(f"{repo}/pulls/{num}/reviews"):
+            who = v["user"]["login"]
+            if who in maintainers and who != p["user"]["login"] and v["state"] != "COMMENTED":
+                last[who] = v
+        if any(v["state"] == "CHANGES_REQUESTED" for v in last.values()):
+            raise RuntimeError("a maintainer still requests changes")
+        if not any(v["state"] == "APPROVED" and v["commit_id"] == sha for v in last.values()):
+            raise RuntimeError(f"no maintainer has approved {sha[:12]}")
+        if p["mergeable"] is not True:
+            raise RuntimeError("it conflicts with its base" if p["mergeable"] is False else "GitHub hasn't worked out if it merges; try again")
+        ci = ci_result(repo, sha)
+        if ci and not (code not in WITH_CI and ci.startswith("no CI") and a.tests_passed):
+            raise RuntimeError(ci + ("" if code in WITH_CI or not ci.startswith("no CI")
+                               else " (run the repository's checks on the merged tree, then --tests-passed)"))
+        if code == "k":
+            how, body = "rebase", {"merge_method": "rebase", "sha": sha}
+        else:
+            f = r.dir / "sq" / f"{n}.txt"
+            if not f.exists():
+                raise RuntimeError("no squash text in sq/ (run drafts)")
+            if why := stale(r, n, "sq"):
+                raise RuntimeError(why)
+            subject, _, rest = f.read_text().strip().partition("\n")
+            subject = re.sub(rf"\s*\(#{num}\)$", "", subject.strip()) + f" (#{num})"
+            message = re.sub(r"\A\s*Body:[ \t]*\n?", "", rest).strip()
+            how, body = f"squash as: {subject}", {
+                "merge_method": "squash", "sha": sha, "commit_title": subject, "commit_message": message}
+        if not a.go:
+            return f"would {how}"
+        try:
+            gh("-X", "PUT", f"{repo}/pulls/{num}/merge", body=body)
+        except RuntimeError as e:
+            # The answer can get lost after GitHub has merged: ask before calling it a failure.
+            if not gh(f"{repo}/pulls/{num}").get("merged"):
+                raise RuntimeError(f"not merged: {e}") from None
+        return f"merged ({how})"
+    return each(a.names, one)
+
+
+def cmd_ci(a):
+    r = Round(a.round)
+
+    def one(n):
+        _, num, repo = split_name(n)
+        pr, p = r.pr(n), state(n)
+        sha = p["head"]["sha"]
+        if sha != pr["head"]:
+            raise RuntimeError(f"it moved to {sha[:12]} since the review: read the new commits first")
+        if not review_line(r.review(n), "CI approval").startswith("safe"):
+            raise RuntimeError("the review does not say \"CI approval: safe\"")
+        touched = [f["filename"] for f in pages(f"{repo}/pulls/{num}/files")]
+        if any(f.startswith(".github/") for f in touched):
+            raise RuntimeError("it changes .github/: approve that one by hand, after reading it")
+        runs = [w for w in gh(f"{repo}/actions/runs?head_sha={sha}&per_page=100")["workflow_runs"]
+                if w["conclusion"] == "action_required"]
+        if not runs:
+            return "no run waits for approval"
+        if not a.go:
+            return f"would approve {len(runs)} run(s) on {sha[:12]}"
+        for w in runs:
+            gh("-X", "POST", f"{repo}/actions/runs/{w['id']}/approve", body={})
+        return f"approved {len(runs)} run(s) on {sha[:12]}"
+    return each(a.names, one)
+
+
+def cmd_slot(a):
+    base = base_dir()
+    base.mkdir(parents=True, exist_ok=True)
+    files = [open(base / f".build-slot{i}", "w") for i in (1, 2)]
+    while True:
+        for f in files:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            return subprocess.run(["nice", "-n", "10", *a.command]).returncode
+        time.sleep(1)
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="tools/review-round", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--round", type=int, metavar="N")
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
+    sub.add_parser("new").set_defaults(fn=cmd_new)
+    s = sub.add_parser("list")
+    s.add_argument("--all", action="store_true")
+    s.add_argument("--since", default="", metavar="DATE")
+    s.set_defaults(fn=cmd_list)
+    s = sub.add_parser("group")
+    s.add_argument("group")
+    s.add_argument("names", nargs="+")
+    s.set_defaults(fn=cmd_group)
+    s = sub.add_parser("drafts")
+    s.add_argument("names", nargs="*", metavar="NAME", help="only these (default: every review)")
+    s.add_argument("--force", action="store_true", help="replace drafts and squash texts you edited")
+    s.set_defaults(fn=cmd_drafts)
+    for name, fn in (("check", cmd_check), ("seen", cmd_seen), ("post", cmd_post), ("merge", cmd_merge), ("ci", cmd_ci)):
+        s = sub.add_parser(name)
+        s.add_argument("names", nargs="+", metavar="NAME")
+        if name in ("post", "merge", "ci"):
+            s.add_argument("--go", action="store_true", help="do it (without this: only say what would happen)")
+        if name == "merge":
+            s.add_argument("--tests-passed", action="store_true",
+                           help="you ran an app repository's own checks on the merged tree (they have no CI)")
+        s.set_defaults(fn=fn)
+    s = sub.add_parser("slot")
+    s.add_argument("command", nargs=argparse.REMAINDER)
+    s.set_defaults(fn=cmd_slot)
+    a = ap.parse_args()
+    if a.cmd == "slot" and not a.command:
+        die("slot needs a command")
+    try:
+        return a.fn(a) or 0
+    except RuntimeError as e:
+        die(str(e))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -97,9 +97,10 @@ KERNEL_DIGITAL_MAX=817
 # C9). On any other phone c9 is refused, whatever its stamp or the list says:
 # raven's firmware misreads its coil at these levels (raven AUDIO-PLAN R6).
 C9_SYSTEMS="cheetah"
-# The systems whose top amplifier passed the earpiece check (AOC-PLAN C9k);
-# earpiece on is refused on any other.
-EAR_SYSTEMS="cheetah"
+# The systems whose top amplifier passed the earpiece check (AOC-PLAN C9k;
+# the Pixel 7's run: panther AUDIO-PLAN P6); earpiece on is refused on any
+# other.
+EAR_SYSTEMS="cheetah panther"
 
 # auto (the default): c9 at the everyday loud levels below when the phone
 # has what c9 needs (aoc_alsa_dev speaker_protection=1, which device-cheetah

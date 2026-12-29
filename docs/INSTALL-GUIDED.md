@@ -502,6 +502,10 @@ Read this once. It is the only warning; nothing will ask again.
 3. You can go back. Android stays on the phone, unused, as a quick way
    back, and Google's own tools can put the phone back as it was sold.
    INSTALL.md, "Going back to Android", has the steps.
+
+4. What you keep on it is not encrypted yet, and the bootloader stays
+   unlocked. The lock screen doesn't protect a lost or stolen phone:
+   someone who has it and a computer can read or change what is on it.
 ```
 
 What this release lacks is a link, not text taken from the release notes:

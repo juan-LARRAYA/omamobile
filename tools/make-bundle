@@ -283,7 +283,7 @@ phone), it needs fastboot and your own factory image, and installing erases
 the phone's data. Keep stock Android's way back (below) in mind.
 
 Native Omarchy (Arch Linux ARM, Hyprland, Omarchy's packages) on the phone,
-with a mainline kernel and no Android. https://github.com/derekross/omamobile
+with a mainline kernel and no Android. https://github.com/omamobile/omamobile
 INSTALL.md in this directory is the step-by-step guide; read it first.
 
 $rootname must be next to this directory: unpacking $name.tar

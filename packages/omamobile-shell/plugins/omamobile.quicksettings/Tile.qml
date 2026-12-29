@@ -51,7 +51,7 @@ BorderSurface {
     : Style.normalFillFor(foreground, accent)
   borderSpec: active ? _activeSpec : Border.controlSpec("normal", foreground, accent)
 
-  Behavior on color { ColorAnimation { duration: 120 } }
+  Behavior on color { ColorAnimation { duration: Style.duration(120) } }
 
   Text {
     id: glyph

@@ -64,6 +64,7 @@ Item {
   function open(payloadJson) {
     opened = true
     authError = ""
+    if (page === "progress") refreshStatus()
     if (page === "progress" || page === "result") return
     page = "overview"
     statusProc.openAfter = true
@@ -176,7 +177,7 @@ Item {
       root.checking = false
       var parsed = UpdateModel.parseJson(checkOut.text)
       if (parsed) root.info = parsed
-      else root.info = { ok: false, blockers: ["omamobile-update is not installed or failed (exit " + exitCode + ")"], update_count: 0 }
+      else root.info = { ok: false, blockers: ["omamobile-update is not installed or failed (exit " + exitCode + ")"], checked: false, update_count: 0 }
     }
   }
 
@@ -190,6 +191,8 @@ Item {
       var recent = false
       if (!st) return
       if (st.running) {
+        // Already following this run: keep its details.
+        if (root.page === "progress" && root.eventsPath === st.events) return
         root.followEvents(st.events)
         if (!root.opened && root.shell && typeof root.shell.summon === "function")
           root.shell.summon((root.manifest && root.manifest.id) || "omamobile.update", "{}")
@@ -199,13 +202,31 @@ Item {
         recent = Date.now() - Date.parse(st.last.finished) < 30 * 60 * 1000
         if (recent || statusProc.openAfter) {
           root.lastResult = st.last
+          if (root.page === "progress") {
+            tailProc.running = false
+            root.updateAvailable = false
+          }
           root.page = "result"
           if (!root.opened && root.shell && typeof root.shell.summon === "function")
             root.shell.summon((root.manifest && root.manifest.id) || "omamobile.update", "{}")
         }
       }
       statusProc.openAfter = false
+      if (root.page === "progress") {
+        tailProc.running = false
+        root.page = "overview"
+      }
     }
+  }
+
+  // A run that is killed says nothing more: omamobile-update status notices,
+  // and its answer (or the result it writes) ends the progress page.
+  Timer {
+    id: progressCheck
+    interval: 30000
+    repeat: true
+    running: root.page === "progress"
+    onTriggered: root.refreshStatus()
   }
 
   Process {
@@ -226,6 +247,9 @@ Item {
         root.refreshStatus()
       } else if (how === "auth-failed") {
         root.authError = root.digits ? "Wrong PIN. Try again." : "Wrong password. Try again."
+        // Shown here, so the next open doesn't show it again as a result.
+        // If the sheet was closed while the PIN was checked, it still does.
+        if (root.opened && root.page === "auth") Quickshell.execDetached(UpdateModel.ACK_ARGV)
         Qt.callLater(function() { pinField.forceActiveFocus() })
       } else {
         root.refreshStatus()
@@ -292,7 +316,7 @@ Item {
   // ---------------------------------------------------------------- surface
 
   property real reveal: opened ? 1 : 0
-  Behavior on reveal { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+  Behavior on reveal { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
 
   PanelWindow {
     id: sheetWindow

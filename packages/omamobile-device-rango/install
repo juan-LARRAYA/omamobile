@@ -1,0 +1,34 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Stage omamobile-device-rango into DESTDIR [BUILDDIR].
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+destination=${1:?Usage: ./install DESTDIR [BUILDDIR]}
+build=${2:-build}
+[[ $destination == /* && $destination != "/" ]] || { echo "Use an absolute staging directory" >&2; exit 1; }
+
+install -Dm755 bin/omamobile-bt-addr "$destination/usr/bin/omamobile-bt-addr"
+install -Dm755 bin/omamobile-bt-coex "$destination/usr/bin/omamobile-bt-coex"
+install -Dm755 bin/omamobile-thermal-charger-guard "$destination/usr/bin/omamobile-thermal-charger-guard"
+install -Dm755 bin/omamobile-wlan-mac "$destination/usr/bin/omamobile-wlan-mac"
+install -Dm755 "$build/reboot-to" "$destination/usr/bin/reboot-to"
+install -Dm755 bin/laguna-graphics-start "$destination/usr/lib/omamobile-device-rango/laguna-graphics-start"
+install -Dm755 bin/rango-lid-state "$destination/usr/lib/omamobile-device-rango/rango-lid-state"
+
+while IFS= read -r -d '' file; do
+  if [[ $file == vendor/hypr/* ]]; then
+    install -Dm644 "$file" "$destination/usr/share/omamobile/${file#vendor/}"
+  else
+    install -Dm644 "$file" "$destination/usr/lib/${file#vendor/}"
+  fi
+done < <(find vendor -type f -print0)
+while IFS= read -r -d '' file; do
+  install -d "$destination/usr/lib/$(dirname "${file#vendor/}")"
+  ln -sfn "$(readlink "$file")" "$destination/usr/lib/${file#vendor/}"
+done < <(find vendor -type l -print0)
+
+install -Dm644 uwsm/env.d/20-omamobile-laguna-graphics "$destination/usr/share/uwsm/env.d/20-omamobile-laguna-graphics"
+install -Dm644 etc/omamobile-mirrorlist "$destination/etc/pacman.d/omamobile-mirrorlist"
+install -Dm644 device.conf "$destination/usr/share/omamobile/device.conf"
+install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-rango/LICENSE"
+install -Dm644 version "$destination/usr/share/omamobile/device-rango/version"

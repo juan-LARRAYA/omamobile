@@ -64,7 +64,7 @@ function cardState(enabled, scanned, record, info, approval, crashedHash) {
   if (!info || !info.ok) return { state: "error", message: info ? info.error : "It doesn't compile" }
   if (info.refusals.length) return { state: "error", message: "Can't run on this phone: " + info.refusals.join("; ") }
   if (crashedHash && crashedHash === record.hash)
-    return { state: "error", message: "This widget crashed the shell, so it's off. Edit it to try again." }
+    return { state: "error", crashed: true, message: "This widget crashed the shell, so it's off. Edit it to try again." }
   if (!Phone.approvalMatches(approval, info.program))
     return { state: "approve", message: (approval ? "It changed what it runs. " : "") + "Before it runs: " + summary(info.caps) + "." }
   return { state: "ok", message: "" }

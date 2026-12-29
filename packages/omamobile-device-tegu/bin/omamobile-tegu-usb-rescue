@@ -20,6 +20,8 @@
 # So while configured, the switch is read once per
 # OMAMOBILE_TEGU_RESCUE_STALE seconds (default 10), and closed if it is
 # open with VBUS present.
+# Every change of the gadget state, and of the switch whenever it is read, is
+# logged: a link lost without a rescue line then shows which branch saw what.
 set -uo pipefail
 
 root=${OMAMOBILE_TEGU_ROOT:-}
@@ -41,6 +43,8 @@ vbus_present() { local p; p=$("$tool" power 2>/dev/null | tail -1); [[ -n $p ]] 
 
 open_since=0
 checked=0
+last_state=unset last_sw=
+seen_sw() { [[ $1 != "$last_sw" ]] && { log "USBSW_CTRL ${1:-unreadable} (gadget ${state:-absent})"; last_sw=$1; }; }
 log "watching the gadget state and the TCPC data switch"
 while :; do
   if tcpm_owns; then
@@ -48,12 +52,14 @@ while :; do
     exit 0
   fi
   state=$(gadget_state)
+  [[ $state != "$last_state" ]] && { log "gadget ${state:-absent}"; last_state=$state; }
   if [[ $state == configured ]]; then
     open_since=0
     now=$(date +%s)
     if (( now - checked >= stale )); then
       checked=$now
       sw=$("$tool" switch 2>/dev/null | tail -1)
+      seen_sw "$sw"
       # only 0x00, the open state the helper closes; it refuses any other
       if [[ $sw == 0x00 ]] && vbus_present; then
         log "gadget configured but USBSW_CTRL $sw with VBUS present (a replug the gadget didn't see): closing the data switch"
@@ -67,6 +73,7 @@ while :; do
       open_since=$now
       if vbus_present; then
         sw=$("$tool" switch 2>/dev/null | tail -1)
+        seen_sw "$sw"
         if [[ -n $sw && $sw != 0x09 ]]; then
           log "gadget ${state:-absent}, VBUS present, USBSW_CTRL $sw: closing the data switch"
           "$tool" connect 2>&1 | tail -1

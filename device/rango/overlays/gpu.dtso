@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * PowerVR Volcanic GPU overlay for Google Pixel 10 Pro Fold (rango).
+ *
+ * Enables gpu_smmu and gpu0 (google,lga-gpu). Runtime firmware
+ * /lib/firmware/google/rgx.fw.signed must be extracted offline via
+ * tools/extract-vendor-firmware.
+ */
+
+/dts-v1/;
+/plugin/;
+
+&gpu_smmu {
+	status = "okay";
+};
+
+&gpu0 {
+	status = "okay";
+};

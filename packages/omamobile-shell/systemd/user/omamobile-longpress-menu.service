@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Long press for the context menu in Chromium-family browsers
+# (bin/omamobile-longpress-menu). Off by default: it runs only while the
+# owner's toggle file exists, which Settings > Accessibility creates.
+[Unit]
+Description=Omamobile long press for the context menu
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionPathExists=%h/.local/state/omarchy/toggles/omamobile-longpress-menu
+
+[Service]
+ExecStart=/usr/bin/omamobile-longpress-menu
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

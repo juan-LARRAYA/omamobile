@@ -849,6 +849,33 @@ function parseForecast(text) {
   }
 }
 
+// A weather reading is { key, at, data }: what it was asked for (place and
+// unit), when it came (ms) and parseForecast()'s answer. It counts as current
+// for 30 minutes and is shown, with its age, for 3 hours. The clock can be
+// set back under it (a first time sync): its age is unknown then.
+var WEATHER_FRESH = 30 * 60 * 1000
+var WEATHER_MAX_AGE = 3 * 60 * 60 * 1000
+
+function weatherAge(reading, key, now) {
+  if (!reading || !key || reading.key !== key) return -1
+  var age = now - reading.at
+  return age < -60000 ? -1 : Math.max(0, age)
+}
+function weatherFresh(reading, key, now) {
+  var age = weatherAge(reading, key, now)
+  return age >= 0 && age < WEATHER_FRESH
+}
+function weatherShown(reading, key, now) {
+  var age = weatherAge(reading, key, now)
+  return age >= 0 && age < WEATHER_MAX_AGE ? reading.data : null
+}
+// Said once a refresh is overdue, so not while the 30 minute timer keeps up.
+function weatherAgeText(reading, key, now) {
+  var minutes = Math.floor(weatherAge(reading, key, now) / 60000)
+  if (minutes < 40) return ""
+  return minutes < 60 ? minutes + " min ago" : Math.floor(minutes / 60) + " h ago"
+}
+
 // The agenda widget runs
 //   khal list --day-format "" --format "{start-date}\t{start-time}\t{title}" today 7d
 // (khal is the local calendar Omarchy users sync with vdirsyncer): one event
@@ -1128,7 +1155,7 @@ if (typeof module !== "undefined") {
     moveItem: moveItem, resizeItem: resizeItem, setConfig: setConfig,
     addPage: addPage, removePage: removePage, movePage: movePage, setHome: setHome, setGrid: setGrid, transposeLayout: transposeLayout,
     weatherText: weatherText, localeUnit: localeUnit, geocodeUrl: geocodeUrl, forecastUrl: forecastUrl,
-    parseGeocode: parseGeocode, parseForecast: parseForecast, parseAgenda: parseAgenda, AGENDA_ARGV: AGENDA_ARGV,
+    parseGeocode: parseGeocode, parseForecast: parseForecast, weatherFresh: weatherFresh, weatherShown: weatherShown, weatherAgeText: weatherAgeText, parseAgenda: parseAgenda, AGENDA_ARGV: AGENDA_ARGV,
     monthGrid: monthGrid, commandText: commandText, opensShellSurface: opensShellSurface,
     COVERING_LAYERS: COVERING_LAYERS, layersAfter: layersAfter, homeShown: homeShown, pageShown: pageShown, overdue: overdue
   }

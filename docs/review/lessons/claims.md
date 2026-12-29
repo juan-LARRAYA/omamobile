@@ -1,8 +1,106 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Review lessons: Claims and evidence (part 1 of 4)
+# Review lessons: Claims and evidence (part 1 of 5)
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1413. A fix's "the old code did X" is checked on main before the fix is
+  judged.** *Why:* #1565 described a one-time connector check that existed only
+  in the author's local package. Against main, the change removed an
+  unconditional start. *Check:* `git log -S'<the old expression>' origin/main
+  -- <file>`, then run main's and the head's function on the same fake,
+  including the case where the awaited thing never comes. *From:* #1565, round
+  98, 2026-12-24.
+- **L-1412. A bring-up record is searched for disassembly of proprietary files,
+  not only for blobs.** *Why:* #1002 went through many rounds before a review
+  noted that parts describe behaviour read from a disassembled HAL; the
+  maintainer confirmed on 2026-12-24 that describing behaviour is fine, while
+  copied code is not. *Check:* `grep -rn -i 'disassembl\|decompil' device/<x>`;
+  for each hit name the file, say whether it is GPL or proprietary, and confirm
+  that only behaviour is described. Extends L-579. *From:* #1002, round 98,
+  2026-12-24.
+- **L-1411. The licence of a new upstream is checked against its own file
+  headers for "port of" and "based on".** *Why:* linux-auto is labelled MIT and
+  one header names a GPL-3.0 project as its origin. *Check:* `grep -rn -i 'port
+  of\|ports \|based on\|same flow as' <source>`, then the named project's
+  licence with `gh api repos/<r> --jq .license.spdx_id`. *From:* #1576, round
+  98, 2026-12-24.
+- **L-1410. A program a PR drives is checked against that program's own
+  `--help`.** *Why:* 27 passing tests asserted `--output-file`, an option
+  voxtype's `record start` doesn't have. *Check:* run `<program> <subcommand>
+  --help` for each option in the argument list. Extends L-737. *From:*
+  omamessages #8, round 98, 2026-12-24.
+- **L-1409. A sleep count is evidence only for the state the device slept in.**
+  *Why:* on kernel #451, 2,233 s2idle entries ran with the NFC adapter powered,
+  while the series changes what happens when it is powered off and on. *Check:*
+  ask which state the changed code runs in, and count only the cycles that pass
+  through it. *From:* kernel #451, round 98, 2026-12-24.
+- **L-1408. A claim "the vendor's GPL source has this rule too" is checked
+  clause by clause, separating what one function does from what the author
+  combined.** *Why:* on kernel #267 five of six clauses are single lines in
+  Google's file, while "a DONE that isn't full gets a restart" only follows
+  from three functions and a caller. *Check:* fetch the named file and branch,
+  note its licence and sha256, and make a table of clause, function and line.
+  *From:* kernel #267, round 98, 2026-12-24.
+- **L-1407. A results section headed "passed" is read against the plan's own
+  per-step checks, not only its counters.** *Why:* #1567's heading said passed
+  while its last line said the plan's UFS check wasn't recorded. *Check:* list
+  each Pass item of the plan's stage and find it in the new section; a missing
+  one changes the heading. *From:* #1567, round 98, 2026-12-24.
+- **L-1406. "Program X reads attribute Y first" is checked in X's source for
+  the branch that decides it.** *Why:* k#480 said UPower reads `power_now`
+  first; it does only when `charge_full` doesn't read. *Check:* read UPower's
+  `up-device-supply-battery.c` at the version Arch ships, for the `units`
+  choice and the rate for each. *From:* kernel #480, round 98, 2026-12-24.
+- **L-1372. "Published under Apache-2.0" for a phone's numbers is checked file
+  by file.** *Why:* on #636 one of two cited sources is in AOSP with the header
+  and the other wasn't found there. *Check:* open each cited file at a named
+  revision; for one that isn't there, ask where it came from (§7 on tuning
+  files). *From:* #636, round 97, 2026-12-23.
+- **L-1363. "Built on x86_64" is read together with the container it was built
+  in.** `tools/build-packages` runs an arm64 container, so a build "on x86_64
+  in the container" is the emulated build; our review first noted it as a
+  native one. *Check:* `grep -n -- '--platform' tools/build-packages`, and
+  whether the result installed on an Arch Linux ARM root. *From:* #936, round
+  96, 2026-12-23.
+- **L-1362. A device's matrix cell is also checked against that device's own
+  ROADMAP.md.** *Why:* #1549 updated DEVICES, NOTES and GNSS-PLAN, while
+  `device/husky/ROADMAP.md` still said "no" and "none of its stages has run".
+  *Check:* `git grep -n '| <Subsystem> |' <head> -- 'device/<codename>/*.md'`
+  for each cell a PR changes. Extends L-132 and L-107. *From:* #1549, round 96,
+  2026-12-23.
+- **L-1342. A new use of a reference link is checked for where the label
+  points.** *Why:* the new text named the v4 tag and its label opened v3.
+  *Check:* for each `[text][label]` a diff adds, read the label's definition.
+  *From:* #1544, round 95, 2026-12-22.
+- **L-1341. When a claim is corrected in the commit message, the same claim is
+  grepped in every file of the diff, shipped config included.** *Why:* #1530
+  replaced "Stock retries" in the message and the code comment, and left "as
+  stock does" in `modem-sit.conf`, the one copy an owner reads. *Check:* `git
+  diff <base>...<head> | grep -n -i '^+.*<the withdrawn words>'` after each
+  reworded claim. Extends L-545. *From:* #1530, round 95, 2026-12-22.
+- **L-1309. A run of diagnostic boots chasing an intermittent fault is asked
+  for a stopping point and for where the fault last appeared.** In #1002, 13
+  instrumented fixture boots (v81 to v92) caught no timeout inside their
+  traces, while both startup failures of that day happened in the
+  uninstrumented backup rescue and the one shutdown timeout came after its
+  trace had closed. *Check:* tabulate the trials since the last round with
+  "fault seen" and "was the tracer in that boot"; if the faults fall in the
+  boots without the tracer, say so, and count the slot tries and stock boots
+  each capture costs. *From:* #1002, round 94, 2026-12-21.
+- **L-1308. A kernel tree named by commit ranges is checked hash by hash
+  through the API before "the tree is named" counts as met.** *Why:* #1455
+  answered "which tree?" with nine ids. Five exist in neither repository,
+  because the stacked PRs were force-pushed and one commit was never pushed, so
+  nobody can rebuild the kernel behind the evidence. *Check:* `gh api
+  repos/<r>/commits/<id> --jq .sha` for each id, in our repository and the
+  author's fork; for the missing ones, ask for a pushed branch or tag. Extends
+  L-65 and L-1105. *From:* #1455, round 94, 2026-12-21.
+- **L-1307. A "not enabled by the package" sentence is checked in the package's
+  `install`, unit by unit.** *Why:* #1526 put the sensor proxy in one sentence
+  with two units that really are off, while the sensors package ships a wants
+  link. A setup script that enables all of them hid the difference. *Check:*
+  `git grep -n 'wants/<unit>' origin/main -- packages/*/install` for each unit
+  the sentence names. *From:* #1526, round 94, 2026-12-21.
 - **L-1282. A "the run's build is byte for byte this PR" claim is checked over
   every file the feature ships, not only the ones the claim names.** #931's
   §8.5 named the bridge, the runner and the shell plugin, all identical at the
@@ -318,95 +416,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   (#289). Run `git -C <kernel> tag --contains <commit> 'kernel-*'` for each PR
   a minimum-kernel line names, at every round the PR stays open. Extends
   L-774. *From:* #1028, round 68.)
-- **L-1046. A comment or upgrade message that names another package's version
-  or behaviour goes stale while the PR waits.** #440's "once omamobile-omarchy
-  0.1.34 is installed: it writes the same line" described a plan for the 4.5
-  port that landed differently (the port preserves the file and writes
-  nothing). *Check:* `git grep -n '<package> [0-9]\+\.[0-9]'` in a PR's added
-  lines, and read that package's file on main for the behaviour claimed.
-  Extends L-463 and L-774. *From:* #440, round 63, 2026-11-20.
-- **L-1043. When a contributor withdraws an earlier statement ("stock did
-  boot" becomes "it did not"), the withdrawal is accepted on evidence the
-  withdrawn event would have changed, and any capture the correction newly
-  cites is asked into the record.** #203's correction rests on nine
-  byte-identical partitions across the interval, which a stock boot can't
-  leave, and on a capture the notes had never named. *Check:* list what the
-  withdrawn event writes (stock: `efs`, `persist`, `modem_userdata`; a slot
-  change: `devinfo`), find the before and after copies, and grep the old notes
-  for each capture time the new text uses. Extends L-168, L-593 and L-592.
-  *From:* #203, round 63, 2026-11-20.
-- **L-1023. Evidence for a shared-package PR that is written into a sibling
-  draft's notes lands only when the draft does.** #500's best record (the
-  exact archive, kernel release, boot image hash) is in #714's `NOTES.md`;
-  merged alone, #500 leaves main with the weaker entry and a thread comment.
-  *Check:* for each run the PR's description cites, `git show <head>:<notes> |
-  grep` its hash or date; if it is only in another open PR's head, ask for the
-  section to move or say in the squash body where it is. Extends L-106 and
-  L-201. *From:* #500 with #714, round 63, 2026-11-20.
-- **L-1015. A matrix row whose features sit behind bring-up overlays is
-  checked against the descriptor's `DTB_OVERLAYS`.** #931 claimed camera,
-  torch, fingerprint and call audio "works" with an empty overlay list.
-  *Check:* `grep DTB_OVERLAYS device/<x>/device.conf` beside `ls
-  device/<x>/overlays`. Extends L-28 and L-438. *From:* #931, round 63,
-  2026-11-20.
-- **L-1011. A bring-up record that names a state for "the boot" is checked
-  against every later sentence that needs another state.** #926's table ran
-  with "the modem off for the boot", and its reset left "one unclean end
-  counted", which needs the modem up. *Check:* list each state the record
-  fixes per boot (modem, cable, charger, kernel) and grep the same section for
-  consequences that contradict it; ask which boot each event was in. Extends
-  L-313 and L-345. *From:* #926, round 63, 2026-11-20.
-- **L-1009. Phone evidence gathered on another open PR's package with this
-  PR's files copied over it fixes the merge order.** #921's runs were #864's
-  0.2.11-1 plus its own files, the shared runner being #864's with #921's
-  hunk. *Check:* grep the body for "copied over", "installed from #N" and
-  "with this branch's files"; the tested combination is the one that may
-  merge, in that order, or the head gets its own run. Extends L-646 and L-361.
-  *From:* #921 with #864, round 63, 2026-11-20.
-- **L-1006. A "verified on the published branch" default is checked against
-  the newest release tag, because the declaration reaches every kernel.**
-  #912's `auto-sleep-default` is installed unconditionally, while the fix it
-  rests on (kernel #247) is in no `kernel-*` tag. *Check:* for each fix a
-  default-on cites, `git -C <kernel> merge-base --is-ancestor <fix> $(git tag
-  -l 'kernel-*' | tail -1)`; if it fails, the default waits for the tag or is
-  gated on the kernel, and the README names the minimum kernel. Extends L-774
-  and L-444. *From:* #912, round 63, 2026-11-20.
-- **L-999. "Stock does this in its thermal HAL too" is checked in Google's
-  public thermal configuration for the device, sensor by sensor.** #946 capped
-  clocks at 60 C on the SoC zones; `device/google/shusky`'s
-  `thermal/thermal_info_config_husky.json` throttles from `VIRTUAL-SKIN-*`
-  sensors at 37 to 55 C and gives `BIG`, `MID`, `LITTLE` and `G3D` no
-  threshold at all, so the claim held for "in userspace" and not for the
-  sensor or the number. *Check:* fetch the file from the device's repository
-  on android.googlesource.com (`?format=TEXT | base64 -d`; strip `//` comments
-  before parsing), list each sensor's `HotThreshold` and `BindedCdevInfo`, and
-  compare the PR's sensor and threshold with the one stock binds to the same
-  cooling device. Extends L-61 and L-113. *From:* #946, round 63, 2026-11-20.
-- **L-981. A phone run on a local build that combines several open PRs under
-  a made-up version is credited per file, and the made-up version is a
-  follow-up for that phone.** #866's run used "omamobile-settings 0.1.7"
-  carrying #629, #630 and #892; its backend and unit are this PR's alone, so
-  the results stand, but the page ran with another PR's runner, and pacman
-  will not replace 0.1.7 with the published 0.1.4. *Check:* `git diff <tested
-  commit> <head>` for the files the run exercised; list which shared files
-  (the runner, `Main.qml`) came from other PRs; and tell the contributor how
-  the phone gets back onto published packages. Extends L-358, L-361 and L-755.
-  *From:* #866, round 63, 2026-11-20.
-- **L-980. "Needs release N or later" for a tool with its own releases names
-  the tool's version as well.** #843 ties three installers to release
-  2026.11.15; a manifest format that fails closed means the app's published
-  v0.1.0 can't install the next release format, and nothing in the sentence
-  says so. *Check:* for each front end a docs line names, compare its newest
-  tag's date with the commit that added the format it must read (`gh release
-  view`, `git log -1 --format=%cI -- <manifest parser>`). Extends L-640.
-  *From:* #843, round 62, 2026-11-18.
-- **L-979. A docs PR on hold "until X ships" is reviewed against the plan for
-  X, sentence by sentence, each round it stays open.** #843's table is true of
-  today's releases and wrong in five places for the first running-slot
-  release, the event it waits for; one row names, as the app's only supported
-  phone, the phone the new installer will stop on. *Check:* for a held docs
-  PR, find the plan of what it is held for (`git grep -l '<the feature>'
-  origin/main -- docs/*PLAN.md`), list each added sentence with the plan
-  section that keeps or breaks it, and say whether it merges now as interim
-  text or is rewritten at the event. Extends L-774 and L-519. *From:* #843
-  with ACTIVE-SLOT-PLAN, round 62, 2026-11-18.

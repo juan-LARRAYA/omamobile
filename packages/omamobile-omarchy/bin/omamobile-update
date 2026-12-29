@@ -86,6 +86,7 @@ needs every repository's index, so Omarchy's and Arch's updates wait with it.
 Any other failure (offline, a server error, a custom Server line) stays one.
 """
 import datetime
+import fcntl
 import glob
 import json
 import os
@@ -141,6 +142,7 @@ SERVER_LINE = re.compile(r"^\s*Server\s*=\s*(\S+)\s*$")
 ARCH = "aarch64"  # pacman's $arch on every phone
 INDEX = "omamobile.db"
 SYNC_FAILED = "could not check for updates"
+CHECK_FAILED = "checkupdates: "
 
 # Packages a phone update must not install: other kernels and boot-image
 # tools (the phone boots from boot_b, which linux-omamobile's hook or
@@ -202,6 +204,11 @@ def battery():
     except OSError:
         supplies = []
     for name in supplies:
+        # TCPM's port supply is online whenever a USB-C source is attached,
+        # charging or not (a kernel with no charger driver drains on the
+        # cable); a charger driver's own supply is online beside it.
+        if name.startswith("tcpm-source-psy-"):
+            continue
         d = os.path.join(POWER, name)
         kind = read_sys(os.path.join(d, "type"))
         # A keyboard's, mouse's or controller's battery is a Battery too, with
@@ -463,7 +470,7 @@ def pending_updates(offline=False):
     try:
         out = subprocess.run([CHECKUPDATES, "--nocolor"], capture_output=True, text=True, timeout=180)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return [], [], "checkupdates: %s" % e
+        return [], [], "%s%s" % (CHECK_FAILED, e)
     if out.returncode not in (0, 2):  # 2: nothing to update
         return [], [], "%s (offline?): %s" % (SYNC_FAILED, out.stderr.strip()[-200:] or out.returncode)
     lines = [l for l in out.stdout.splitlines() if l.strip()]
@@ -553,6 +560,8 @@ def check(offline=False, allow_boot=False):
     if empty:
         err = ""
     chan = dict(chan, empty=empty, note=empty_message(chan) if empty else "")
+    # No list came back: update_count is 0 without the phone being up to date
+    checked = not offline and not err.startswith((SYNC_FAILED, CHECK_FAILED))
     boot = sorted({n for n, _ in targets if BOOT_PACKAGES.match(n)})
     if boot and not allow_boot:
         blockers.append("This update would install %s, which the phone doesn't use (its kernel is linux-omamobile, "
@@ -574,6 +583,7 @@ def check(offline=False, allow_boot=False):
         "omarchy_update": omarchy_line, "updates": lines, "update_count": len(targets) or len(lines),
         "boot_packages": boot, "kernel": kernel, "running": is_running, "credential": credential(),
         "patches": patch_summary(), "release_notes": RELEASE_NOTES, "checked_offline": offline,
+        "checked": checked, "unfinished": not empty and os.path.exists(os.path.join(STATE, "unfinished")),
         "blockers": blockers, "ok": not blockers,
     }
 
@@ -665,6 +675,22 @@ def write_result(result, events=None):
         pass
 
 
+def only_run():
+    """The lock one run holds until it exits (no child inherits it), or None
+    when another run is going on."""
+    lock = open(os.path.join(RUNTIME, "run.lock"), "w")
+    for _ in range(50):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except BlockingIOError:
+            if running():
+                break
+            time.sleep(0.1)  # just starting, or done and about to exit
+    lock.close()
+    return None
+
+
 def run(args):
     """The update itself, in a terminal or as the sheet's user unit."""
     auth_fifo = None
@@ -685,14 +711,22 @@ def run(args):
             return 2
     sheet = auth_fifo is not None
     private_dir(RUNTIME)
+    # Before any file of a run that is going on is touched
+    lock = only_run()
+    if lock is None:
+        print("omamobile-update: an update is already running")
+        if sheet:
+            open(auth_fifo + ".busy", "w").close()  # start() waits for an answer
+        return 4
     os.makedirs(STATE, exist_ok=True)
     events_path = os.path.join(RUNTIME, "events") if sheet else None
     if sheet:
         open(events_path, "w").close()
-    with open(os.path.join(RUNTIME, "state"), "w") as f:
-        f.write("running\n")
+    # The pid before the state: "running" with a dead pid means the run died
     with open(os.path.join(RUNTIME, "pid"), "w") as f:
         f.write("%d\n" % os.getpid())
+    with open(os.path.join(RUNTIME, "state"), "w") as f:
+        f.write("running\n")
     for leftover in ("restart.json", "held", "channel-empty"):
         try:
             os.unlink(os.path.join(RUNTIME, leftover))
@@ -849,8 +883,25 @@ def inner(args):
         # a root login over SSH or a TTY doesn't, so pass the default on.
         env.setdefault("OMARCHY_PATH", OMARCHY_PATH)
         env.update(PATH=SHIMS + ":" + env.get("PATH", "/usr/bin"), OMARCHY_UPDATE_LOGGED="1", OMAMOBILE_UPDATE="1",
-                   OMAMOBILE_UPDATE_DIR=RUNTIME, OMAMOBILE_SUDO=SUDO, OMAMOBILE_UPDATE_STARTED=str(int(time.time())))
-        return subprocess.run([OMARCHY_UPDATE, "-y"], env=env).returncode
+                   OMAMOBILE_UPDATE_DIR=RUNTIME, OMAMOBILE_SUDO=SUDO)
+        # When a step fails, most of the ones after it (migrations, service
+        # restarts) don't run. With no packages left to update, only this
+        # file says so. It is there until a run gets through, and holds when
+        # the first one started: a kernel written then still needs a restart.
+        unfinished = os.path.join(STATE, "unfinished")
+        started = read_sys(unfinished)
+        if not started.isdigit() or int(started) > time.time():
+            started = str(int(time.time()))
+            with open(unfinished, "w") as f:
+                f.write(started + "\n")
+        env["OMAMOBILE_UPDATE_STARTED"] = started
+        code = subprocess.run([OMARCHY_UPDATE, "-y"], env=env).returncode
+        if code == 0:
+            try:
+                os.unlink(unfinished)
+            except OSError:
+                pass
+        return code
     finally:
         stop.set()
 
@@ -860,8 +911,9 @@ def inner(args):
 
 def start(args):
     """Read the password from stdin, start the run as a user unit, and return
-    once sudo has taken or refused it. Exit 0 started, 3 wrong password,
-    4 already running, 5 refused, 1 otherwise."""
+    once sudo has taken or refused it. Exit 0 started, 3 wrong password (once
+    the run's result is written, or 10 s later), 4 already running, 5 refused,
+    1 otherwise."""
     extra = [a for a in args if a in ("--ignore-battery", "--allow-boot-packages")]
     if running():
         print("running")
@@ -871,14 +923,20 @@ def start(args):
         print("no password")
         return 3
     private_dir(RUNTIME)
+    lock = only_run()
+    if lock is None:
+        print("running")
+        return 4
     fifo = os.path.join(RUNTIME, "auth")
-    try:
-        os.unlink(fifo)
-    except OSError:
-        pass
+    for leftover in (fifo, fifo + ".busy"):
+        try:
+            os.unlink(leftover)
+        except OSError:
+            pass
     os.mkfifo(fifo, 0o600)
     events = os.path.join(RUNTIME, "events")
     open(events, "w").close()
+    lock.close()  # the unit's run takes it
     # Read-write, so opening never blocks and the line waits in the pipe
     # until the run reads it; closed (and removed) once sudo has answered.
     fd = os.open(fifo, os.O_RDWR)
@@ -894,12 +952,21 @@ def start(args):
             return 1
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
+            if os.path.exists(fifo + ".busy"):  # a terminal's run was faster
+                print("running")
+                return 4
             with open(events) as f:
                 text = f.read()
             if "\nauth\tok" in "\n" + text:
                 print("started")
                 return 0
             if "\nauth\tfailed" in "\n" + text:
+                # The sheet marks this result as seen: wait until it's there.
+                deadline = min(deadline, time.monotonic() + 10)
+                while "\nresult\t" not in "\n" + text and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                    with open(events) as f:
+                        text = f.read()
                 print("auth-failed")
                 return 3
             if "\nresult\t" in "\n" + text:
@@ -917,7 +984,35 @@ def start(args):
             pass
 
 
+def report_dead_run():
+    """Write the result "interrupted" for a run that was killed or crashed
+    before it could write its own, so the sheet following it stops waiting."""
+    def dead():
+        pid = read_sys(os.path.join(RUNTIME, "pid"))
+        gone = read_sys(os.path.join(RUNTIME, "state")) == "running" and not running()
+        # The state once more: the run may have finished between the two looks
+        return pid if gone and read_sys(os.path.join(RUNTIME, "state")) == "running" else None
+
+    pid = dead()
+    if pid is None:
+        return
+    log_path = os.path.join(STATE, "update.log")
+    result = {"result": "interrupted", "message": "The update was interrupted. The log is in %s" % log_path,
+              "log": log_path, "omarchy_log": OMARCHY_LOG, "omarchy_after": installed_version("omarchy"),
+              "patches": patch_summary(), "needs_reboot": False, "reasons": [], "warnings": [], "held": []}
+    with open(os.path.join(RUNTIME, "dead.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        # Not if another status has reported it meanwhile
+        if dead() != pid:
+            return
+        result["finished"] = now()
+        events = Events(os.path.join(RUNTIME, "events"), log_path)
+        write_result(result, events)
+        events.close()
+
+
 def status(args):
+    report_dead_run()
     last = load_json(os.path.join(STATE, "last.json"))
     seen = read_sys(os.path.join(STATE, "seen"))
     info = {"running": running(), "events": os.path.join(RUNTIME, "events"), "last": last,
@@ -994,8 +1089,11 @@ def main(argv):
         if "--json" in args:
             print(json.dumps(result, sort_keys=True))
         else:
-            print("Omarchy %s; %d package(s) to update%s" % (result["omarchy"] or "?", result["update_count"],
-                                                             (": " + result["omarchy_update"]) if result["omarchy_update"] else ""))
+            if not result["checked"]:
+                print("Omarchy %s; updates not checked" % (result["omarchy"] or "?"))
+            else:
+                print("Omarchy %s; %d package(s) to update%s" % (result["omarchy"] or "?", result["update_count"],
+                                                                 (": " + result["omarchy_update"]) if result["omarchy_update"] else ""))
             bat = result["battery"]
             print("Battery: %s" % ("%d%%%s" % (bat["percent"], ", charging" if bat["charging"] else "") if bat["present"] else "none"))
             chan = result["channel"]

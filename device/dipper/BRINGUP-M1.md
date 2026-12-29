@@ -135,7 +135,7 @@ driver to select the bootloader and writes no UFS partition. The PMIC reset path
 was verified on the handset on 2026-11-09. The packaged helper returned the
 running image to fastboot on 2026-11-09 without writing UFS.
 
-[panel #218]: https://github.com/derekross/linux-omamobile/pull/218
-[touch #219]: https://github.com/derekross/linux-omamobile/pull/219
-[DTS #220]: https://github.com/derekross/linux-omamobile/pull/220
+[panel #218]: https://github.com/omamobile/linux-omamobile/pull/218
+[touch #219]: https://github.com/omamobile/linux-omamobile/pull/219
+[DTS #220]: https://github.com/omamobile/linux-omamobile/pull/220
 [NOTES.md]: NOTES.md

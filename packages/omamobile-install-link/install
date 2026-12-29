@@ -60,7 +60,7 @@ install -Dm644 tmpfiles.d/omamobile-install-link.conf "$d/usr/lib/tmpfiles.d/oma
 
 install -Dm644 version "$d/usr/share/omamobile/install-link/version"
 {
-  echo "# The install link's daemon and gadget script: derekross/omamobile-installer"
+  echo "# The install link's daemon and gadget script: omamobile/omamobile-installer"
   echo "protocol: $protocol"
   echo "commit: $commit"
   echo "archive sha256: $(sed -n 's/^SHA256=//p' source.conf)"

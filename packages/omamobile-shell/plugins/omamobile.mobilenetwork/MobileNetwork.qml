@@ -157,8 +157,7 @@ Item {
     command: Model.STATUS_ARGV
     stdout: StdioCollector { id: statusOut; waitForEnd: true }
     onExited: {
-      var parsed = Model.parseJson(statusOut.text)
-      root.status = parsed || { installed: false }
+      root.status = Model.statusFrom(statusOut.text)
       root.optimistic = ({})
     }
   }
@@ -189,7 +188,7 @@ Item {
   // ---------------------------------------------------------------- surface
 
   property real reveal: opened ? 1 : 0
-  Behavior on reveal { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+  Behavior on reveal { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
 
   PanelWindow {
     id: sheetWindow

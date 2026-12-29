@@ -1,8 +1,202 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Review lessons: Shared code and the reference device (part 1 of 3)
+# Review lessons: Shared code and the reference device (part 1 of 4)
 
 Part of [the review lessons](../LESSONS.md), which says how they are used and how they grow.
 
+- **L-1386. "Started by hand" in a device README names the unit, not the script
+  behind it, when another unit has `Requisite=` or `Requires=` on it.** *Why:*
+  run as a script, the service stays inactive and the dependent unit refuses.
+  *Check:* grep the README for the script's name and the package's drop-ins for
+  `Requisite=`. *From:* #1548, round 98, 2026-12-24.
+- **L-1385. A change to a shared policy script is compared by running main's
+  copy and the head's over a table of the other phones' states.** *Why:* the
+  PR's own tests change along with the script, so they can't show that the
+  other phones are unaffected; 36 cases for three phones took seconds on #1548.
+  *Check:* extract both versions with `git show`, set every input through the
+  script's own variables, and compare the output and exit code for each phone's
+  compatible string. Extends L-1030. *From:* #1548, round 98, 2026-12-24.
+- **L-1384. A second window that can be closed from outside is walked with a
+  call up and the first window closed.** *Why:* omaphone #8's close action
+  could end the app during a call. *Check:* for each `remove_window` or `quit`,
+  list the windows left and whether a call is live, and ask for a test of that
+  state. *From:* omaphone #8, round 98, 2026-12-24.
+- **L-1383. An app that keeps a radio or a poll running "while it is in front"
+  is run against the service that stops the same thing on purpose.** *Why:*
+  omanfc restarted NFC polling after each stop by the screen-off rule, and then
+  took the loop for its own; its tests had only the app talking to neard.
+  *Check:* with the PR's stand-in, turn the shared state off from a second
+  connection while the app is active, and read the call log and the state after
+  the app leaves. Extends L-235. *From:* #1569, round 98, 2026-12-24.
+- **L-1382. An asynchronous "record, then send" is walked with the target
+  changed between the start and the end.** *Why:* omamessages #8 sent the
+  dictation to whichever thread was open at the end. *Check:* for each
+  start/finish pair, list what `finish` reads from the current selection
+  instead of from the start, and every tap that can change it in between.
+  Extends L-537. *From:* omamessages #8, round 98, 2026-12-24.
+- **L-1381. A recursive parser of received files needs a depth limit.**
+  *Check:* build a file of 100,000 nested containers and run it through a
+  release build on a 2 MB thread. *From:* omatel #3, round 98, 2026-12-24.
+- **L-1380. A "metadata is removed" claim is tested with a format the code
+  doesn't name.** The cleaner returned unknown formats unchanged, so a WebM
+  left with its location while the docs said videos go without. *Check:* write
+  a location into every container the picker offers (`ffmpeg -metadata
+  location=...`), send each through the mock and grep the sent bytes; the
+  default branch must refuse, not pass. *From:* omatel #3, round 98,
+  2026-12-24.
+- **L-1379. A pixel limit doesn't bound a PNG's memory.** A compressed color
+  profile (`iCCP`) is inflated whole by the decoder: 388 KB of 10x10 pixels
+  took 817 MB. *Check:* for any code that decodes received pictures, run a PNG
+  with a 400 MB profile of zeros through it under `ulimit -v` and read VmHWM,
+  besides the huge-dimension case. *From:* omamessages #3, round 98,
+  2026-12-24.
+- **L-1378. Code that deletes a user's file because a counter is zero is
+  checked for data that skips the counter.** *Why:* omacam #12 counts only
+  buffers with a timestamp; had a muxer written the others, a video with a
+  picture would have been deleted. *Check:* list what the counter ignores (no
+  timestamp, buffer lists, a probe on another pad), feed each to the real
+  muxer, and see whether the file gets it. *From:* omacam #12, round 98,
+  2026-12-24.
+- **L-1377. A change to a shared crate's key function is checked with one
+  consumer updated and the others not.** *Why:* omatel #9 is right on its own,
+  but with only the agent updated, contacts saved without a country code stop
+  matching their threads in the apps. *Check:* list the repositories that pin
+  the crate (`git grep 'tag = ' origin/main -- Cargo.toml`), then compare the
+  new key with the old consumer's reading of the same input. *From:* omatel #9,
+  round 98, 2026-12-24.
+- **L-1376. A status inferred from two reads is tried right after the command
+  that changes it.** *Why:* #1580 infers "on" from a registration that can
+  outlive AT+CFUN=0, and the radio-off action polls at once. *Check:* with the
+  test's mock client, run the off action, then a poll with the old registration
+  still reported; note how long the wrong answer lasts. *From:* #1580, round
+  98, 2026-12-24.
+- **L-1366. A state file offered as a guard is checked for which phones write
+  it.** *Why:* A proposed fix for #636's power key race read `going-off`, which
+  `omamobile-keys` writes only with `OMAMOBILE_POWER_KEY_ANDROID=1`; the 7 Pro
+  never writes it. *Check:* `git grep -n '<file>' origin/main -- packages` for
+  the writers, then the switch around each, then the device packages that set
+  it. Extends L-989. *From:* #636, round 97, 2026-12-23.
+- **L-1354. When a package starts to `provide` a capability, compare its files
+  with those of the packages that already provide it.** *Why:*
+  `omamobile-modem-policy` means "the modem's drivers are blacklisted", and
+  dependents trust the name alone. *Check:* `git grep -n
+  'provides=.*<capability>'`, then list what each provider ships for it.
+  Extends L-1204 and L-938. *From:* #1548, round 96, 2026-12-23.
+- **L-1353. A content-addressed store is tested by cutting its first write.**
+  *Why:* #1002's modem store wrote straight to the final name, so an
+  interrupted copy left a short object that refused every later good copy of
+  the same digest; its interruption test checked only that no manifest
+  appeared. *Check:* feed the store's write function a generator that raises
+  half way, list what is left, then run a good copy of the same object. *From:*
+  #1002, round 96, 2026-12-23.
+- **L-1352. A pre-migration copy of private data needs an end date.** *Check:*
+  for each backup a migration makes, find what deletes it, and whether a later
+  deletion by the owner reaches it. *From:* omatel #3, rounds 95 and 96,
+  2026-12-23.
+- **L-1351. A "cleaned up later" sentence about a downgrade is tested by the
+  whole round trip.** The downgrade drops the triggers that fill the cleanup
+  list, so deletions made under the old version are never listed. *Check:*
+  upgrade, downgrade, delete under the old version, upgrade again, list the
+  leftovers on disk. *From:* omatel #3, round 96, 2026-12-23.
+- **L-1350. A file path built from a row id is checked for id reuse.** SQLite
+  reuses the highest id after a delete unless the column is `AUTOINCREMENT`; a
+  deferred cleanup list then names a live file. *Check:* create, delete, create
+  again with the same file name, run the sweep, and look for the live file.
+  *From:* omatel #3, rounds 95 and 96, 2026-12-23.
+- **L-1349. A daemon we would package is read for what it logs at its normal
+  level, not only in debug.** mmsd-tng prints each message's subject and
+  address with `g_message`. *Check:* `grep -n
+  'g_message\|g_warning\|syslog\|printf'` over the source at the pinned tag,
+  and name every line that carries message text, numbers or addresses. *From:*
+  #936 with #697, round 96, 2026-12-23.
+- **L-1348. A received file is opened by its sender's name and decoded by its
+  declared type: check both.** *Check:* send a part named `photo.html` with
+  type `image/jpeg` through the mock and follow it to the launcher (`gio info
+  -a standard::content-type` on the stored name); list every decoder that runs
+  before a tap, and feed it a small file with huge dimensions, reading time and
+  peak memory. *From:* omatel #3 and omamessages #3, rounds 95 and 96,
+  2026-12-23.
+- **L-1347. A strength or volume cap is tabulated per event against the default
+  theme before it is called safe.** #1552's 0.2 cap was chosen for a key tick
+  the theme already set; its only effect was on calls, alarms and emergency
+  alerts. *Check:* list each event's default magnitude in feedbackd's
+  `data/default.json`, apply the clamp, and ask for a felt test of the ring and
+  the alarm at the capped value. Extends L-705. *From:* #1552, round 96,
+  2026-12-23.
+- **L-1320. An app that starts to handle Back is walked through every state
+  that ends when its window hides.** omacam #7 sends Back to the home screen,
+  and the app stops recording when hidden. *Check:* read the app's suspend and
+  focus handlers, list what they stop, and compare with the "Back is
+  phone-wide" rule in the shell plugins' README. *From:* omacam #7, round 95,
+  2026-12-22.
+- **L-1319. A "falls back if it fails to start" claim is checked against when
+  the element does its work.** omacam #4 falls back on an error seen right
+  after PLAYING, but a V4L2 encoder negotiates and allocates at the first
+  buffer. *Check:* for a live GStreamer pipeline, name which failures happen at
+  open, at caps and at the first buffer, and which of them the fallback can
+  see. *From:* omacam #4, round 95, 2026-12-22.
+- **L-1318. A cargo feature switch in a shared crate is checked in the
+  consumers' runtime, not only in the crate that asked for it.** omatel #6
+  moves zbus to `tokio` in crates that Phone and Messages use from a GLib loop
+  with no runtime. It is safe only because zbus 5.19 picks its backend at run
+  time when both features are on. *Check:* read the locked version's feature
+  selection (`grep -rn 'feature = "tokio"'
+  <registry>/zbus-*/src/abstractions`), list which features the apps ask for,
+  and run a small consumer with no runtime. *From:* omatel #6, round 95,
+  2026-12-22.
+- **L-1317. Turning "use it if it runs" into "start it" makes every caller
+  wait, and turns the cleanup into a start.** omatel #5 swapped `has_owner` for
+  "owned or activatable" in one helper: the answer page and the call state then
+  waited up to 25 s for a daemon that hangs, and switching call audio off began
+  starting the daemon. *Check:* list every caller, what runs after it, and
+  whether it is an "off"; test with a service file whose `Exec` is `sleep 300`.
+  *From:* omatel #5, round 95, 2026-12-22.
+- **L-1316. A custom-drawn list loses the text-size setting, keyboard and
+  screen reader without a failing test.** *Check:* when a PR replaces list
+  widgets with a drawn one, grep for `set_absolute_size`, a key controller and
+  accessible roles, and compare with what the old rows did. *From:* omaphone
+  #5, round 95, 2026-12-22.
+- **L-1315. A link in a received message asks before it opens.** The sender is
+  unverified and the visit itself tells them the number is read. *Check:* in
+  any app that shows received text, follow the tap to the launcher, and look
+  for a user part and direction characters in the shown address. *From:*
+  omamessages #2, round 95, 2026-12-22.
+- **L-1314. A patch that removes an identifier from one log line is checked
+  against every log line that prints a value derived from it.** *Why:* the IMSI
+  left one line and stayed in four as part of the IMS identity. *Check:* find
+  what is built from the identifier, then grep the log calls for those names.
+  *From:* #1529, round 95, 2026-12-22.
+- **L-1313. A fallback that drops one stream is checked for what the remaining
+  one contains.** omacam #16 asks for a raw stream because the processed
+  picture of that mode is unusable, and the older "no raw stream, carry on with
+  the processed one" path then saves exactly that picture. *Check:* for a new
+  mode that depends on an optional resource, follow the existing fallback for
+  that resource and name what the user gets. *From:* omacam #16, round 95,
+  2026-12-22.
+- **L-1291. A new daemon that talks to a SIM or modem is grepped for the
+  identifiers it logs by default.** *Check:* grep its log calls for IMSI, IMEI,
+  MSISDN and number. *From:* #1529, round 94, 2026-12-21.
+- **L-1290. A touch listener that resets its slot state is walked through a
+  finger that is already down.** *Why:* the input core sends
+  `ABS_MT_TRACKING_ID` only when it changes, so a reset to "up" loses the
+  contact and its later "up". *Check:* for each reset call, list what the user
+  may be touching at that moment and which event would restore the slot.
+  *From:* kernel #456, round 94, 2026-12-21.
+- **L-1289. A policy copied from another device's package is compared with that
+  package's whole list of files for the unit, not only with the files the PR
+  brings.** *Why:* #1532 says "the 7 Pro's files" and pins three of them with
+  `cmp`, but the 7 Pro has a second sitd drop-in (the wait for ONLINE) that
+  neither the PR nor its test names. *Check:* `git ls-tree -r --name-only
+  origin/main packages/omamobile-device-<reference> | grep '<unit>\|modem'`
+  against the same list at the head, and say what each missing file did.
+  *From:* #1532, round 94, 2026-12-21.
+- **L-1288. A second use of a modem request is checked against every other
+  device's record of that request, for where its reply carries a refusal.**
+  *Why:* #1530 checked only the SIT error of `SEND_SMS`; the Pixel 6 Pro's plan
+  says the SIT error stays 0 and the cause sits at offset 249 of the reply. The
+  simulator refused only by SIT error, so its test passed on a false "sent".
+  *Check:* `git grep -n '<REQUEST NAME>\|0x<id>' origin/main --
+  'device/*/*.md'`, then make the simulator answer the way the record says and
+  read what the user is told. *From:* #1530, round 94, 2026-12-21.
 - **L-1255. A setting a shared package leaves to Omarchy (DNS, a monitor's
   mode) is walked through every Omarchy script that writes or re-sends it, at
   the pinned version, and through what those scripts leave untouched.** #1147
@@ -38,7 +232,7 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   `tools/install-phone` followed, while omamobile-installer's `manifest.rs`
   still requires `product == codename`. *Check:* `git diff <base> <head> --
   tools/bundle-manifest | grep '^[-+].*"'` for changed keys or values, then
-  `gh api repos/derekross/omamobile-installer/contents/core/src/manifest.rs
+  `gh api repos/omamobile/omamobile-installer/contents/core/src/manifest.rs
   --jq .content | base64 -d | grep -n '<key>'`, and put "a new key, or a
   change on both sides" to the maintainer. Extends L-791 and L-424. *From:*
   #1139, round 71, 2026-11-28.
@@ -221,192 +415,3 @@ Part of [the review lessons](../LESSONS.md), which says how they are used and ho
   `git grep -n -i '<model>' origin/main -- device docs/DEVICES.md` for each
   model a libcamera patch names. Extends L-534. *From:* #934, round 63,
   2026-11-20.
-- **L-1014. A drop-in for a daemon every image has, shipped in a package only
-  some images install, is named as a coverage question.** #942 fixes GeoClue's
-  start in `omamobile-gnss`, which two device lists install, while GeoClue
-  comes with `omamobile-apps` everywhere. *Check:* `git grep -n '<daemon>'
-  origin/main -- 'packages/*/PKGBUILD' rootfs 'device/*/device.conf'` for who
-  installs the daemon and who installs the fix, and list the phones left
-  without it. Extends L-442. *From:* #942, round 63, 2026-11-20.
-- **L-1008. A change to a shared runner's supervision is checked against every
-  profile that has a `profile_stop`, not only the one the PR adds.** #921's "a
-  daemon ended on purpose during stop" branch would have changed the 7 Pro's
-  modem stop if the modem's profile had used the same signal file; it ends
-  rfsd in `profile_stop` too. *Check:* `git grep -n 'profile_stop' origin/main
-  -- 'packages/*/profiles'`, read each for a daemon it ends, and grep for the
-  new file's name under each profile's run directory. Extends L-206 and L-606.
-  *From:* #921, round 63, 2026-11-20.
-- **L-1000. A default-on governor is read against the phone's own idle and
-  charging temperatures in the PR and the notes.** #946's floor sat 3 to 7 C
-  above idle and below the 61 to 62 C its own description reports on the
-  charger, so "floor at 60 C" meant "lowest clocks whenever plugged in".
-  *Check:* list every temperature the PR and `device/<x>/NOTES.md` report
-  (idle, charging, load) beside each threshold, and say which everyday state
-  sits above each one. Extends L-703 and L-714. *From:* #946, round 63,
-  2026-11-20.
-- **L-989. "Behind the switch main already has" is checked for which device
-  packages set that switch, and whether the contributor's phone is one of
-  them.** Asked on #745 to choose between a switch and the default, the author
-  put an 8 Pro measurement behind `OMAMOBILE_POWER_KEY_ANDROID`, which only
-  the Pixel 7's package sets: the planned phone run would have exercised the
-  old path, and the merge would have changed one phone, another owner's.
-  *Check:* `git grep -n '<SWITCH>' origin/main -- 'packages/*/vendor'
-  'packages/*/etc'` before accepting a switch as the answer; name the phones
-  it reaches, ask how the test phone gets it, and what else the switch changes
-  there. Extends L-608 and L-651. *From:* #745, round 63, 2026-11-20.
-- **L-988. When main turns a one-phone tool into a per-board tool under an
-  open PR, the PR's new steps are checked at every entry point, not only at
-  `run`.** Main gave `husky-deadman-phone` a per-board `STEPS` list checked in
-  `preflight`, which only `run` calls; #282's merge put its two new steps in
-  the 8 Pro's list, and their `undo` (register and GPIO writes) and the
-  `baseline` read stayed reachable on the 8a, with no test naming the second
-  board. *Check:* list the tool's dispatch (`case "$cmd"`), and for each
-  command say which board check it passes through; ask for one test case per
-  refused board with an empty write log. Extends L-13, L-699 and L-730.
-  *From:* #282 with #718, round 63, 2026-11-20.
-- **L-958. A "keep it awake" answer for one phone is laid beside how the
-  sibling phones with the same driver handle the same gap.** The 7 Pro's plan
-  accepts a charge guard that is blind in s2idle, with the chip's JEITA as the
-  backstop; #899 blocks sleep on husky instead, and nobody had read JEITA on
-  husky. *Check:* `git grep -n -i 's2idle\|sleep' device/<reference>/*PLAN.md`
-  for the mechanism, and put the difference and the missing read before the
-  maintainer. Extends L-492 and L-461. *From:* #899, round 62, 2026-11-18.
-- **L-957. A policy file copied from the reference phone is read against what
-  the same options do on the new phone's published kernel.** #899's
-  `omamobile-charger.conf` repeats the 7 Pro's "stock's bands from the gauge's
-  temperature", while on husky's published kernel the table is the gs201
-  default, the gauge temperature is constant and the float comes from a node
-  at 4.20 V. *Check:* for each option line a device package copies, read the
-  parameter's code on `github/omamobile` for per-board data, list the open
-  kernel PRs the comment silently assumes, and ask the comment to name them.
-  Extends L-299, L-528 and L-774. *From:* #899 with kernel #265 to #267, round
-  62, 2026-11-18.
-- **L-950. A safety net rewritten inside a feature PR is reviewed as its own
-  change for every phone.** #892 folded a new owner of
-  `screen-keyboard-enabled`, a udev follower and a lock poll into the 40-line
-  guard that AGENTS tells people to check first when the keyboard stops
-  appearing. *Check:* `git diff --stat` for files AGENTS section 4 names; for
-  each, list what a phone without the feature's hardware now runs at login,
-  and ask for the split and a reference-phone run of the no-hardware path.
-  Extends L-491 and L-608. *From:* #892, round 62, 2026-11-18.
-- **L-948. A feature written against the pinned-away Omarchy version is
-  checked against what the current version already ships for the same setting,
-  before its code is read.** #892 edits the user's `input.lua` for keyboard
-  layouts, designed on 4.0.6; Omarchy 4.5 has `omarchy-setup-keyboard`, a
-  store in `~/.config/omarchy/keyboard-layouts`, a Latin-first rule in
-  `default/hypr/input.lua` and a bar widget, and the PR's block overrides all
-  of it. *Check:* when a description says "on Omarchy 4.0.6", `bsdtar -tf` the
-  pinned `omarchy` and `omarchy-settings` packages for the feature's nouns,
-  read the `default/` file that sets the same keys, and run the PR's backend
-  on that version's stock user file to see which store wins. Extends L-32,
-  L-667 and L-499. *From:* #892, round 62, 2026-11-18.
-- **L-938. A blacklist step that precedes "one explicit driver load" is
-  checked against the form the device package uses.** oriole's bring-up file
-  pairs `blacklist X` with `install X /bin/false`, which also refuses the hand
-  `modprobe` the next step of #872's runbook needs. *Check:* `grep -n
-  '^install .* /bin/false' packages/omamobile-device-<x>/vendor/modprobe.d/*`,
-  and say in the runbook which form the new line takes and how the module is
-  then loaded. Extends L-402 and L-393. *From:* #872, round 61, 2026-11-18.
-- **L-935. A settings page whose write triggers an upstream fault turns a
-  rare fault into a button, so the page's merge is ordered after the fix and
-  tied to it by a versioned dependency.** #866 writes `idle.lock` on a running
-  shell; with the monitor fault behind #879, each tap left the phone with no
-  idle lock until a shell restart, and the page reported success. *Check:*
-  when a contributor's own reading shows "the value arrives but nothing
-  happens", name what the page's write then leaves the phone doing, find the
-  PR that fixes it, and ask for `depends` on that package's version; "works
-  after the other PR" is not an order by itself. Extends L-37, L-442 and
-  L-623. *From:* #866 with #879, round 61, 2026-11-18.
-- **L-932. `systemctl enable --no-reload` in a first-boot script is judged
-  per unit against what the image already enabled.** In #839 five of the eight
-  units were already enabled by `rootfs/build-inside`, so the change is empty
-  for them; the other three are first enabled at first boot, and only those
-  can behave differently in the first session. *Check:* lay the script's unit
-  list beside the `systemctl --root=... enable` lines in
-  `rootfs/build-inside`, and ask for `is-active` of the difference in the
-  first session, with and without the change. Extends L-668 and L-758. *From:*
-  #839, round 61, 2026-11-18.
-- **L-931. A first-boot prompt that blocks one port is checked against the
-  base system's own switch for it before a package-side condition is
-  reviewed.** #839 added an `ExecCondition` drop-in to skip
-  `systemd-firstboot.service`; `systemd.firstboot=off` on the kernel command
-  line does that per device, and Pixels never see the prompt because their
-  bootloader forces `console=null`. *Check:* `man <the unit's tool> | grep -n
-  -A6 'KERNEL COMMAND LINE\|systemd\.'` for a documented switch, and ask which
-  phones have a live console (`grep -n 'console=' device/*/device.conf`)
-  before accepting a shared-package workaround. Extends L-11, L-233 and L-32.
-  *From:* #839, round 61, 2026-11-18.
-- **L-917. A fix that only acts where the next line always fails can merge
-  without the reference phone's run, once that "always" is shown from the
-  code.** #881 clears a record in a state where `activate()`'s ownership check
-  refuses on every phone, so no working path changes. *Check:* write down the
-  condition of the new branch, find the first check after it on main, and show
-  that check fails for every value the condition allows (a damaged record
-  included); then run the PR's test against main's file to see it fail.
-  Narrows L-206 and L-444 for dead-end fixes. *From:* #881, round 61,
-  2026-11-18.
-- **L-908. A start-up cleanup written for "the earlier process stopped" is
-  re-read when main learns that the same state arises while running.** #376's
-  `clear_stale()` keys on "the modem lists no bearer"; since
-  omamobile-modem-sit 0.3.42 and #881 that is also what a network drop looks
-  like to a running sitd, and another contributor was about to write the same
-  repair in `reconnect()`. *Check:* for a draft's state test, `git log <its
-  base>..origin/main -- <package>` for code that now produces or handles that
-  state, and name the overlap to both authors. Extends L-730 and L-720.
-  *From:* #376 with #881, round 61, 2026-11-18.
-- **L-904. A "source and evidence" PR for one handset is first a question of
-  what main should carry.** #821's runner is pinned to one kernel release,
-  needs a private profile, binary and controllers, and adds a suite to
-  `tests/all` for code only its author can run. *Check:* for a bring-up
-  directory whose README says it can't be run from the public files, list what
-  it adds to CI and what goes stale with the next kernel, and put "plan on
-  main, runner on the fork" to the maintainer before reviewing the code line
-  by line. Extends L-667 and L-704. *From:* #821, round 61, 2026-11-18.
-- **L-889. A new early stop in a start path is checked against the logs for
-  the message it replaces.** #874 turned `check`'s note "no /dev/goodix_fp:
-  only stages before 'hal' can run" into a stop; 30 logs with the runner's
-  lines never show that note, so the node has been there by `check` on every
-  recorded boot, and the phones without logs are named as first runs. *Check:*
-  `grep -rl '<the old note>' logs/ | wc -l` against the count of logs that
-  have the unit's lines at all. Extends L-493 and L-444. *From:* #874, round
-  61, 2026-11-18.
-- **L-888. Tightening a board selector from "everything else is the reference
-  phone" to "the reference phone by its compatible" is checked against what
-  the running phone's device tree really says.** #874 made cheetah an explicit
-  match; a bootloader overlay that rewrote the root `compatible` (stock's does
-  on some Pixels) would have turned fingerprint off on every 7 Pro. It doesn't
-  here: cheetah's DTBO is empty and `initramfs/init` compares the same string
-  at every boot. *Check:* read `device/<codename>/<dtbo source>` for a root
-  `compatible`, and find an existing runtime match on the same string
-  (`board_matches` with the descriptor's `COMPATIBLE`) before calling a strict
-  match safe. Extends L-757 and L-13. *From:* #874, round 61, 2026-11-18.
-- **L-874. A default-on visual correction for a fault with an intermittent
-  second state is walked through that state.** The panel in issue #537 has
-  been seen "deeper" by both owners with nothing changed; #880's shader, tuned
-  on the washed state, would darken the deep one further, and its opt-out is a
-  file the owner has no reason to know. *Check:* list every state the thread
-  records for the thing being corrected, apply the correction to each, and ask
-  for opt-in until a second unit has run it. Extends L-491 and L-703. *From:*
-  #880 with issue #537, round 61, 2026-11-18.
-- **L-871. A config file a package drops into a running daemon's `conf.d` is
-  asked "when does the daemon read it", and the README says from when an
-  updated phone has the setting.** #836's own installed-package run showed
-  NetworkManager kept `Power save: off` after `pacman -U` until a reload; the
-  README's "applies when a connection comes up" was true only after the next
-  start. *Check:* for each new `conf.d` file, name the daemon's reload trigger
-  (start, SIGHUP, `nmcli general reload`) and whether the package's `.install`
-  may run it (the device packages' scripts are `cmp`-pinned to cheetah's), and
-  ask the phone run for the value before and after a reconnect without a
-  reload. Extends L-433 and L-758. *From:* #836, round 61, 2026-11-18.
-- **L-818. A "re-arm" through another feature's IPC is read in that feature's
-  source for what it persists.** #866 made a new lock time take effect with
-  `omarchy-shell idle disable` then `enable`; in Omarchy 4.5 `disable` is
-  `setIdleEnabled(false)`, which turns Stay awake on and writes its state
-  file, so an interrupted re-arm leaves a phone that never locks or sleeps,
-  across reboots. *Check:* for every `omarchy-shell <target> <verb>` or toggle
-  a PR calls as a side step, read the handler in the pinned package (`bsdtar
-  -xOf` its `Service.qml`) for `persist`, state files and indicators; list
-  every way the caller can end between the two calls (a kill timer, the app
-  closing, session end) and the state left; look for the call Omarchy's own
-  writers use. Extends L-161, L-734 and L-705. *From:* #866, round 60,
-  2026-11-17.

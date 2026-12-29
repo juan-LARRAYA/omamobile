@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Long press for the context menu in Chromium-family browsers.
+
+Chromium and its relatives (Brave, Chrome, Vivaldi, and the web apps Omarchy
+opens as their app windows) on Wayland
+never turn a touch long press into a context menu, so a phone has no "open
+link in new tab". Other toolkits do this themselves (GTK, Qt, Firefox) and
+foot uses a long press to select, so this acts only when the window under the
+finger is a Chromium-family one.
+
+Off by default. The Accessibility page in Settings turns it on: it creates
+~/.local/state/omarchy/toggles/omamobile-longpress-menu and starts
+omamobile-longpress-menu.service, which runs only while that file exists.
+
+Runs as the user, who is in the input group: it reads the touchscreen's
+evdev node without grabbing it, so taps, scrolls and multi-touch reach the
+apps unchanged. On one finger held still for HOLD seconds, it asks Hyprland
+where that is in its layout (the monitor's position, scale and transform, so
+a rotated screen works), checks that the point is over a Chromium-family
+window and over no shell surface (bar, dock, sheets, keyboard), moves the
+pointer there (hl.dsp.cursor.move) and sends a right click through wlrctl's
+virtual pointer (packages/wlrctl, patched so that a click reaches the
+surface under the pointer). Without wlrctl it does nothing and says so once.
+"""
+
+import fcntl
+import glob
+import json
+import os
+import re
+import select
+import shutil
+import struct
+import subprocess
+import sys
+import time
+
+HOLD = float(os.environ.get("OMAMOBILE_LONGPRESS_HOLD", "0.5"))   # s, finger held still
+SLOP = 0.03    # of the touchscreen's width the finger may drift (43 px of 1440)
+WAIT = 5       # s between looks for a touchscreen
+TIMEOUT = 2    # s for each hyprctl or wlrctl call
+DEBUG = os.environ.get("OMAMOBILE_LONGPRESS_DEBUG") == "1"   # log each hold and cancel
+# Window classes this acts on: the common browsers, and their --app windows
+# (Omarchy's web apps), whose class is <browser>-<host>__<path>-<profile>,
+# such as chrome-web.whatsapp.com__-Default or brave-app.hey.com__-Default.
+# Electron apps report their own name, so they are not listed;
+# OMAMOBILE_LONGPRESS_CLASSES (a regex) can replace the list.
+CLASSES = re.compile(os.environ.get(
+    "OMAMOBILE_LONGPRESS_CLASSES",
+    r"(?i)^(brave(-browser)?|chromium(-browser)?|google-chrome(-\w+)?|"
+    r"vivaldi(-stable)?|microsoft-edge(-\w+)?|thorium(-browser)?|"
+    r"(brave|chrome|chromium|msedge|vivaldi|thorium)-\S*__\S*-\w+)$"))
+# Layer levels drawn above windows: top (2) and overlay (3).
+ABOVE = (2, 3)
+# Shell layers that stay mapped all the time and take input only where their
+# mask says (an open drawer, a notification, a screen edge); everything else
+# above the windows is a sheet that exists only while it is shown. Hyprland
+# does not report masks, so these cover a press only while they take the
+# keyboard (the launcher's drawer and a notification reply do); any other
+# layer above the windows always does.
+IDLE_OVERLAYS = re.compile(r"^(omamobile-(launcher|back|home(-strip)?)|omarchy-(bar|dock|notifications))$")
+# hyprctl -j layers leaves out keyboard interactivity; Hyprland's Lua has it.
+LAYERS_LUA = ('local o={} for _,l in ipairs(hl.get_layers()) do if l.mapped and l.layer>=2 then '
+              'o[#o+1]=table.concat({l.monitor and l.monitor.name or "",l.namespace,l.layer,'
+              'l.keyboard_interactivity,l.x,l.y,l.w,l.h},"|") end end return table.concat(o,"\\n")')
+
+EV_SYN, EV_KEY, EV_ABS = 0x00, 0x01, 0x03
+BTN_TOUCH = 0x14a
+ABS_MT_SLOT, ABS_MT_TRACKING_ID = 0x2f, 0x39
+ABS_MT_POSITION_X, ABS_MT_POSITION_Y = 0x35, 0x36
+INPUT_PROP_DIRECT = 0x01
+EVENT = struct.Struct("llHHi")   # struct input_event: timeval, type, code, value
+LONG_BITS = struct.calcsize("l") * 8
+
+
+def log(*a):
+    print("omamobile-longpress-menu:", *a, file=sys.stderr, flush=True)
+
+
+def bitmask(text):
+    """A sysfs capability bitmask (hex words, the most significant first)."""
+    value = 0
+    for word in text.split():
+        value = (value << LONG_BITS) | int(word, 16)
+    return value
+
+
+def has(mask, bit):
+    return bool(mask >> bit & 1)
+
+
+def find_touchscreen(sysfs="/sys"):
+    """The /dev/input node of the first direct (on-screen) multi-touch
+    device, or None (as omamobile-doubletap finds it)."""
+    def number(path):
+        return int(path.rsplit("event", 1)[1])
+    for event in sorted(glob.glob(sysfs + "/class/input/event*"), key=number):
+        caps = event + "/device/"
+        try:
+            props = bitmask(open(caps + "properties").read())
+            keys = bitmask(open(caps + "capabilities/key").read())
+            abs_ = bitmask(open(caps + "capabilities/abs").read())
+        except (OSError, ValueError):
+            continue
+        if has(props, INPUT_PROP_DIRECT) and has(keys, BTN_TOUCH) and has(abs_, ABS_MT_POSITION_X):
+            return "/dev/input/" + os.path.basename(event)
+    return None
+
+
+def abs_range(fd, code, fallback):
+    """(min, max) of an absolute axis (EVIOCGABS), or (0, fallback)."""
+    try:
+        size = struct.calcsize("6i")
+        request = (2 << 30) | (size << 16) | (ord("E") << 8) | (0x40 + code)
+        _, low, high, _, _, _ = struct.unpack("6i", fcntl.ioctl(fd, request, bytes(size)))
+        return (low, high) if high > low else (0, fallback)
+    except OSError:
+        return (0, fallback)
+
+
+# Hyprland's touch calibration for input:touchdevice:transform, the matrix it
+# hands libinput for each wl_output transform: (u, v) -> (a*u + b*v + c,
+# d*u + e*v + f). Using the same table keeps a press where Hyprland puts it.
+TOUCH_MATRICES = (
+    (1, 0, 0, 0, 1, 0), (0, -1, 1, 1, 0, 0), (-1, 0, 1, 0, -1, 1), (0, 1, 0, -1, 0, 1),
+    (-1, 0, 1, 0, 1, 0), (0, 1, 0, 1, 0, 0), (1, 0, 0, 0, -1, 1), (0, -1, 1, -1, 0, 1),
+)
+
+
+def to_screen(u, v, transform):
+    """The panel's point (u, v), each 0..1 in the panel's own orientation, in
+    the monitor's transformed (on-screen) orientation for a wl_output
+    transform 0-7, as Hyprland maps a touch."""
+    a, b, c, d, e, f = TOUCH_MATRICES[transform % 8]
+    return a * u + b * v + c, d * u + e * v + f
+
+
+def covers(layer, x, y):
+    """Whether a shell layer takes a press at (x, y): see IDLE_OVERLAYS."""
+    if not inside(x, y, layer["box"]):
+        return False
+    return layer["kb"] != 0 or not IDLE_OVERLAYS.match(layer["namespace"])
+
+
+def inside(x, y, box):
+    bx, by, bw, bh = box
+    return bx <= x < bx + bw and by <= y < by + bh
+
+
+class Hyprland:
+    """The few hyprctl answers this needs; any failure reads as None."""
+
+    def __init__(self, run=subprocess.run):
+        self.run = run
+
+    def call(self, *args):
+        try:
+            p = self.run(["hyprctl", *args], capture_output=True, text=True, timeout=TIMEOUT)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return p.stdout if p.returncode == 0 else None
+
+    def json(self, what):
+        out = self.call("-j", what)
+        try:
+            return json.loads(out) if out else None
+        except ValueError:
+            return None
+
+    def layers(self, monitor):
+        """The mapped layers above the windows on a monitor, with their
+        keyboard interactivity; [] when Hyprland does not answer."""
+        out = self.call("repl", LAYERS_LUA) or ""
+        found = []
+        for line in out.strip().splitlines():
+            f = line.split("|")
+            if len(f) != 8 or f[0] != monitor:
+                continue
+            try:
+                level, kb, x, y, w, h = (int(float(n)) for n in f[2:])
+            except ValueError:
+                continue
+            if level in ABOVE:
+                found.append({"namespace": f[1], "kb": kb, "box": (x, y, w, h)})
+        return found
+
+    def target(self, u, v):
+        """Where the panel point (u, v) is in Hyprland's layout, if a
+        Chromium-family window is there and no shell surface covers it:
+        (x, y) in layout coordinates, or None."""
+        monitors = self.json("monitors") or []
+        mon = next((m for m in monitors if m.get("focused")), monitors[0] if monitors else None)
+        if not mon:
+            return None
+        scale = mon.get("scale") or 1
+        w, h = mon["width"] / scale, mon["height"] / scale
+        t = int(mon.get("transform", 0))
+        if t % 2:
+            w, h = h, w
+        s, r = to_screen(u, v, t)
+        x, y = mon["x"] + s * w, mon["y"] + r * h
+        if any(covers(layer, x, y) for layer in self.layers(mon.get("name", ""))):
+            return None
+        active = (mon.get("activeWorkspace") or {}).get("id")
+        for c in self.json("clients") or []:
+            if not c.get("mapped") or c.get("hidden") or (c.get("workspace") or {}).get("id") != active:
+                continue
+            (cx, cy), (cw, ch) = c["at"], c["size"]
+            if inside(x, y, (cx, cy, cw, ch)):
+                cls = c.get("class") or c.get("initialClass") or ""
+                return (round(x), round(y)) if CLASSES.match(cls) else None
+        return None
+
+    def right_click(self, x, y):
+        if self.call("dispatch", "hl.dsp.cursor.move({ x = %d, y = %d })" % (x, y)) is None:
+            return False
+        try:
+            return self.run(["wlrctl", "pointer", "click", "right"],
+                            capture_output=True, timeout=TIMEOUT).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+
+class LongPress:
+    """Fed input events; due() answers the point (u, v) once one finger has
+    been held still for HOLD seconds, then nothing until every finger is up.
+    A second finger or a drift over SLOP cancels it, before the hold completes
+    or after, until the finger lifts. take_release() then says, once, whether
+    a completed hold was released without being cancelled."""
+
+    def __init__(self, xr, yr):
+        self.xr, self.yr = xr, yr
+        self.slot = 0
+        self.ids = {}           # slot -> tracking id, for fingers down
+        self.pos = {}           # slot -> [x, y]
+        self.start = None       # (time, x, y) of the lone finger
+        self.spent = False      # fired, or cancelled, until all fingers are up
+        self.held = False       # the hold completed and nothing has cancelled it yet
+        self.released = False   # a held press was lifted cleanly; take_release() reads it
+        self.why = ""           # why the last press was cancelled, for the debug log
+
+    def feed(self, t, type_, code, value):
+        if type_ == EV_ABS and code == ABS_MT_SLOT:
+            self.slot = value
+        elif type_ == EV_ABS and code == ABS_MT_TRACKING_ID:
+            if value < 0:
+                self.ids.pop(self.slot, None)
+                self.pos.pop(self.slot, None)
+            else:
+                self.ids[self.slot] = value
+                self.pos[self.slot] = [None, None]
+        elif type_ == EV_ABS and code in (ABS_MT_POSITION_X, ABS_MT_POSITION_Y):
+            p = self.pos.setdefault(self.slot, [None, None])
+            p[code - ABS_MT_POSITION_X] = value
+        elif type_ == EV_SYN and code == 0:
+            self.frame(t)
+
+    def frame(self, t):
+        if not self.ids:
+            if self.held:
+                self.released = True
+            self.start, self.spent, self.held = None, False, False
+            return
+        if self.spent and not self.held:
+            return
+        if len(self.ids) > 1:
+            self.start, self.spent, self.held, self.why = None, True, False, "a second finger"
+            return
+        x, y = next(iter(self.pos.values()), [None, None])
+        if x is None or y is None:
+            return
+        if self.start is None:
+            self.start = (t, x, y)
+        elif abs(x - self.start[1]) + abs(y - self.start[2]) > SLOP * (self.xr[1] - self.xr[0]):
+            self.why = "moved %d after %.2f s" % (abs(x - self.start[1]) + abs(y - self.start[2]), t - self.start[0])
+            self.start, self.spent, self.held = None, True, False
+
+    def lifted(self):
+        """Whether no finger is down."""
+        return not self.ids
+
+    def take_release(self):
+        """True once after a completed hold is lifted without a cancel."""
+        released, self.released = self.released, False
+        return released
+
+    def due(self, t):
+        """(u, v) if the hold is complete at time t, once."""
+        if self.spent or self.start is None or t - self.start[0] < HOLD:
+            return None
+        self.spent = self.held = True
+        _, x, y = self.start
+        u = (x - self.xr[0]) / (self.xr[1] - self.xr[0])
+        v = (y - self.yr[0]) / (self.yr[1] - self.yr[0])
+        return min(max(u, 0.0), 1.0), min(max(v, 0.0), 1.0)
+
+
+def main():
+    if not shutil.which("wlrctl"):
+        log("wlrctl is not installed; nothing to do")
+        return 0
+    hypr = Hyprland()
+    while True:
+        node = find_touchscreen()
+        if not node:
+            time.sleep(WAIT)
+            continue
+        try:
+            fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError as e:
+            log(f"{node}: {e}")
+            time.sleep(WAIT)
+            continue
+        pending = None   # where a completed hold clicks once every finger is up
+        press = LongPress(abs_range(fd, ABS_MT_POSITION_X, 1080), abs_range(fd, ABS_MT_POSITION_Y, 2400))
+        poll = select.poll()
+        poll.register(fd, select.POLLIN)
+        try:
+            while True:
+                # wake in time for a hold to complete
+                timeout = None
+                if press.start is not None and not press.spent:
+                    timeout = max(0, int((press.start[0] + HOLD - time.monotonic()) * 1000) + 5)
+                for _, ev in poll.poll(timeout):
+                    if ev & (select.POLLERR | select.POLLHUP):
+                        raise OSError("touchscreen went away")
+                try:
+                    data = os.read(fd, EVENT.size * 64)
+                except BlockingIOError:
+                    data = b""
+                for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
+                    _, _, type_, code, value = EVENT.unpack_from(data, i)
+                    press.feed(time.monotonic(), type_, code, value)
+                if DEBUG and press.why:
+                    log("press cancelled: " + press.why)
+                    press.why = ""
+                point = press.due(time.monotonic())
+                if point:
+                    pending = hypr.target(*point)
+                    if DEBUG:
+                        log("hold at %.3f,%.3f -> %s" % (point[0], point[1], pending or "no browser there"))
+                # Chromium drops pointer input while a touch is down: the click
+                # goes when the finger lifts, unless the hold turned into a drag
+                # or a pinch first.
+                released = press.take_release()
+                if pending and released:
+                    if not hypr.right_click(*pending):
+                        log("the right click failed")
+                if released or press.lifted():
+                    pending = None
+        except OSError as e:
+            log(f"{node}: {e}; looking again")
+        finally:
+            os.close(fd)
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

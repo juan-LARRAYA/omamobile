@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * UFS storage overlay for Google Pixel 10 Pro XL (mustang).
+ */
+
+/dts-v1/;
+/plugin/;
+
+&ufs0 {
+	status = "okay";
+};

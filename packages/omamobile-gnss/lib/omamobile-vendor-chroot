@@ -203,7 +203,10 @@ setup_hosts() {
     echo "127.0.0.1 localhost"
     echo "::1 ip6-localhost"
     for h in "${HOSTS[@]}"; do
-      ip=$(getent ahostsv4 "$h" 2>/dev/null | awk 'NR == 1 { print $1 }')
+      # A DNS miss can precede network setup. Let the warning below
+      # handle getent failure even with errexit and pipefail enabled.
+      # With a route but no internet the lookup can hang for over a minute.
+      ip=$(timeout 3 getent ahostsv4 "$h" 2>/dev/null | awk 'NR == 1 { print $1 }') || ip=
       if [[ -n $ip ]]; then echo "$ip $h"; else say "cannot resolve $h now (no network?)"; fi
     done
   } > "$f"

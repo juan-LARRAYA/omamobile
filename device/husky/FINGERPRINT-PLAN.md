@@ -5,7 +5,7 @@ Status (2026-12-05): **package support only, nothing run.** Blocked on the
 panel LHBM in `panel_google_hk3`, which doesn't exist yet. That blocks
 enrollment, so `omamobile-fingerprint` has no `allow_lhbm` line for hk3.
 The kernel side so far is the disabled DT node from
-derekross/linux-omamobile#314 (on #313).
+omamobile/linux-omamobile#314 (on #313).
 
 [V] = read from husky's vendor.img or from the phone. [I] = inferred,
 mostly copied from the 9a (tegu), to be checked on the phone.

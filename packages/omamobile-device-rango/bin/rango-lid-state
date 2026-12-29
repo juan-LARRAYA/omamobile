@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Print Pixel 10 Pro Fold (rango) Hall/lid switch state: 'closed' or 'open'."""
+
+import array
+import fcntl
+import re
+from pathlib import Path
+
+EVIOCGSW_8 = 0x8008451B
+
+
+def find_gpio_keys_event():
+    try:
+        text = Path("/proc/bus/input/devices").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for block in text.split("\n\n"):
+        if 'Name="gpio-keys"' not in block:
+            continue
+        sw_match = re.search(r"^B:\s*SW=([0-9a-fA-F]+)", block, re.MULTILINE)
+        if not sw_match or (int(sw_match.group(1), 16) & 1) == 0:
+            continue
+        ev_match = re.search(r"^H:\s*Handlers=.*\b(event\d+)\b", block, re.MULTILINE)
+        if ev_match:
+            return Path("/dev/input") / ev_match.group(1)
+    return None
+
+
+def main():
+    dev = find_gpio_keys_event()
+    if dev is None:
+        print("open")
+        return
+    buf = array.array("B", [0] * 8)
+    try:
+        with dev.open("rb") as fh:
+            fcntl.ioctl(fh, EVIOCGSW_8, buf)
+    except OSError:
+        print("open")
+        return
+    print("closed" if (buf[0] & 1) else "open")
+
+
+if __name__ == "__main__":
+    main()

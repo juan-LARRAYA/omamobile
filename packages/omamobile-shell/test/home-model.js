@@ -269,6 +269,21 @@ test("weather responses", () => {
     daily: { temperature_2m_max: [14.2], temperature_2m_min: [6.5] } })), { temperature: 12, code: 3, high: 14, low: 7 })
   assert.strictEqual(M.parseForecast("{}"), null)
   assert.strictEqual(M.weatherText(0).text, "Clear")
+  const min = 60000, r = { key: "a", at: 1e12, data: { temperature: 7 } }
+  const at = (m) => 1e12 + m * min
+  assert.strictEqual(M.weatherShown(r, "a", at(0)), r.data)
+  assert.strictEqual(M.weatherShown(r, "a", at(179)), r.data)
+  assert.strictEqual(M.weatherShown(r, "a", at(180)), null, "3 hours old is not the weather")
+  assert.strictEqual(M.weatherShown(r, "b", at(0)), null, "nor is another place's")
+  assert.strictEqual(M.weatherShown(r, "", at(0)), null)
+  assert.strictEqual(M.weatherShown(null, "a", at(0)), null)
+  assert.strictEqual(M.weatherShown(r, "a", at(-0.5)), r.data)
+  assert.strictEqual(M.weatherShown(r, "a", at(-60)), null, "the clock was set back: unknown age")
+  assert.deepStrictEqual([0, 29, 30, -60].map((m) => M.weatherFresh(r, "a", at(m))), [true, true, false, false])
+  assert.strictEqual(M.weatherFresh(r, "b", at(0)), false)
+  assert.deepStrictEqual([0, 39, 40, 59, 60, 119, 120, 179].map((m) => M.weatherAgeText(r, "a", at(m))),
+    ["", "", "40 min ago", "59 min ago", "1 h ago", "1 h ago", "2 h ago", "2 h ago"])
+  assert.deepStrictEqual([M.weatherAgeText(null, "a", at(0)), M.weatherAgeText(r, "b", at(90)), M.weatherAgeText(r, "a", at(-60))], ["", "", ""])
   assert.strictEqual(M.weatherText(63).text, "Rain")
   assert.strictEqual(M.weatherText(1234).text, "")
 })

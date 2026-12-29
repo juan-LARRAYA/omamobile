@@ -2,14 +2,15 @@
 # Maintainer: Santiago <santiago@omamobile.local>
 pkgname=omamobile-device-r8q
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=2
+pkgrel=1
 pkgdesc="Omamobile support for Samsung Galaxy S20 FE (r8q): reboot-to, USB networking, liveness watchdog, overlays, and UCM2 audio"
 arch=(aarch64)
-url="https://github.com/derekross/omamobile"
+url="https://github.com/omamobile/omamobile"
 license=(MIT)
 depends=(bash pd-mapper systemd zram-generator)
 makedepends=(gcc cargo)
-optdepends=('hexagonrpc: SLPI FastRPC reverse-tunnel daemon for sensors'
+optdepends=('libqmi: qmicli for the r8q SDX55M WDA (QMAPv5) helper'
+            'hexagonrpc: SLPI FastRPC reverse-tunnel daemon for sensors'
             'iio-sensor-proxy: D-Bus sensor proxy via libssc'
             'omamobile-ai: on-device AI with lazy llama-server management')
 backup=(etc/pacman.d/omamobile-mirrorlist etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf)
@@ -170,6 +171,15 @@ package() {
     "$pkgdir/usr/lib/systemd/system/omamobile-r8q-modem-sahara.service"
   install -Dm644 "$startdir/omamobile-r8q-modem-efs.service" \
     "$pkgdir/usr/lib/systemd/system/omamobile-r8q-modem-efs.service"
+  # SDX55M PCIe2 QMAPv5 data-path setup (IP_HW0 / ER4-ER5): configure pcie/4
+  # WDA data format on QMI port arrival and request QMAP multiplexing in
+  # ModemManager so NetworkManager cellular bearers bind to pcie/4.
+  install -Dm755 "$startdir/r8q-modem-wda" \
+    "$pkgdir/usr/lib/omamobile/r8q/r8q-modem-wda"
+  install -Dm644 "$startdir/omamobile-r8q-modem-wda.service" \
+    "$pkgdir/usr/lib/systemd/system/omamobile-r8q-modem-wda.service"
+  install -Dm644 "$startdir/10-r8q-modemmanager.conf" \
+    "$pkgdir/usr/lib/systemd/system/ModemManager.service.d/10-r8q.conf"
   install -Dm644 "$startdir/70-r8q-libcamera.conf" \
     "$pkgdir/usr/lib/environment.d/70-r8q-libcamera.conf"
   install -Dm644 "$startdir/omacam-lenses.toml" \

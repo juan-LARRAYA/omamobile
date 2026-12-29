@@ -84,6 +84,8 @@ Item {
   property string transcript: ""
   property string errorText: ""
   property int readTries: 0
+  // The transcript of the bar's own recording is being read.
+  property bool readPending: false
   // The live preview's words so far (omamobile-voice-preview), and the
   // final words shown for a moment once they are delivered.
   property string partial: ""
@@ -232,7 +234,9 @@ Item {
   }
 
   function chooseModel(id) {
-    if (downloading || id === modelId) return
+    if (downloading) return
+    pendingModel = ""
+    if (id === modelId) return
     modelError = ""
     if (installed.indexOf(id) >= 0) { switchModel(id); return }
     downloading = id
@@ -241,7 +245,19 @@ Item {
     downloadProc.running = true
   }
 
+  // Switching restarts Voxtype, which would drop a recording of the bar's,
+  // so the new model waits here until the bar is no longer busy.
+  property string pendingModel: ""
+
+  onBusyChanged: {
+    if (busy || pendingModel === "") return
+    var id = pendingModel
+    pendingModel = ""
+    switchModel(id)
+  }
+
   function switchModel(id) {
+    if (busy) { pendingModel = id; return }
     modelId = id
     switchProc.command = VoiceModel.switchArgv(id)
     switchProc.running = true
@@ -399,6 +415,13 @@ Item {
     return "ok"
   }
 
+  // omamobile-keys locks the phone: the bar's own recording is thrown away,
+  // while a transcript waiting in the check before Ask is kept.
+  function lock() {
+    if (!busy || !mine) return "idle"
+    return cancel()
+  }
+
   function choose(d) {
     if (choices.indexOf(d) >= 0) dest = d
     chooserOpen = false
@@ -432,6 +455,7 @@ Item {
   }
 
   function reset() {
+    stopRead()
     phase = "idle"
     mine = false
     chooserOpen = false
@@ -473,19 +497,31 @@ Item {
     }
     if (was === "listening" && r.phase !== "listening") spoke = elapsed
     phase = r.phase
-    if (r.read) {
+    // step() says read on every look at an idle daemon, and the state is
+    // read twice a second: start only once, or the tries never run out.
+    if (!r.read) stopRead()
+    else if (!readPending) {
+      readPending = true
       readTries = 0
       readTimer.restart()
     }
   }
 
+  function stopRead() {
+    readPending = false
+    readTimer.stop()
+  }
+
   function applyTranscript(text) {
+    // Cancelled, or the daemon is busy again, while cat was running.
+    if (!readPending) return
     var r = VoiceModel.afterRead(dest, text, settings.confirmSend)
     if (r.phase === "error" && readTries < 4) {
       readTries++
       readTimer.restart()
       return
     }
+    readPending = false
     transcript = r.text
     editor.text = r.text
     errorText = r.error
@@ -622,6 +658,7 @@ Item {
     function start(): string { return root.start() }
     function done(): string { return root.done() }
     function cancel(): string { return root.cancel() }
+    function lock(): string { return root.lock() }
     function press(): string { return root.press() }
     function release(): string { return root.release() }
     function keyPress(): string { return root.keyPress() }
@@ -948,7 +985,7 @@ Item {
   // ---------------------------------------------------------------- the settings sheet
 
   property real reveal: opened ? 1 : 0
-  Behavior on reveal { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+  Behavior on reveal { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
 
   PanelWindow {
     id: sheetWindow
@@ -1066,7 +1103,7 @@ Item {
                 title: modelData.name
                 line: root.downloading === modelData.id ? modelData.size + " · downloading " + root.downloadText : modelData.line
                 chosen: modelData.chosen
-                badge: modelData.chosen ? "In use" : root.downloading === modelData.id ? root.downloadText
+                badge: modelData.chosen ? "In use" : root.pendingModel === modelData.id ? "Next" : root.downloading === modelData.id ? root.downloadText
                   : modelData.downloaded ? "" : "Download"
                 enabled: root.downloading === ""
                 onTapped: root.chooseModel(modelData.id)

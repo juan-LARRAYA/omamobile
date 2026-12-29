@@ -36,7 +36,13 @@ lat=$(sed -n 's/^Latitude: *\(-\{0,1\}[0-9][0-9.]*\).*/\1/p' <<<"$out" | tail -n
 lon=$(sed -n 's/^Longitude: *\(-\{0,1\}[0-9][0-9.]*\).*/\1/p' <<<"$out" | tail -n 1)
 acc=$(sed -n 's/^Accuracy: *\([0-9][0-9.]*\).*/\1/p' <<<"$out" | tail -n 1)
 if [[ -z $lat || -z $lon ]]; then
-  echo "No location: turn Location on (omamobile-gnss on)" >&2
+  # The Location switch is omamobile-gnss's socket: say to turn it on only
+  # when it is off.
+  if [[ $(timeout 3 systemctl is-enabled omamobile-gnss-nmea.socket 2>/dev/null) == enabled ]]; then
+    echo "No position found" >&2
+  else
+    echo "No location: turn Location on (omamobile-gnss on)" >&2
+  fi
   exit 3
 fi
 mkdir -p "${cache%/*}"

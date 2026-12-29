@@ -168,6 +168,10 @@ else
 fi
 rm -rf "$nsroot"
 
+# The S20 FE's runner: a stop reaches the bridge, then qseecomd
+bash -n test/r8q-stop || fail "syntax: test/r8q-stop"
+test/r8q-stop || fail "the r8q runner's stop"
+
 # The namespace PID is the runner's own (2026-11-17): an awk wrote its own
 # PID, which was gone before ns or run used it.
 grep -q "awk '/^NSpid:/" lib/omamobile-fp-chroot && fail "the namespace PID is read by the shell itself, not a child"

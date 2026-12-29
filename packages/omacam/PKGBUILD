@@ -19,7 +19,7 @@ pkgver=0.3.3
 pkgrel=1
 pkgdesc="Camera: a phone camera with lens switching by zoom, on libcamera"
 arch=(aarch64)
-url="https://github.com/derekross/omacam"
+url="https://github.com/omamobile/omacam"
 license=('GPL-3.0-or-later' 'MIT')
 depends=(
   gcc-libs
@@ -42,7 +42,7 @@ makedepends=(cargo clang pkgconf)
 optdepends=('loupe: open the last photo from the gallery button'
             'geoclue: location tags')
 options=('!debug' '!lto')
-source=("omacam-$pkgver.tar.gz::https://github.com/derekross/omacam/archive/refs/tags/v$pkgver.tar.gz")
+source=("omacam-$pkgver.tar.gz::https://github.com/omamobile/omacam/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('76d7ac24adbf13b502d4b4ee174c4b48e7b937f036b45561bf4abdd9118f9ff8')
 
 prepare() {

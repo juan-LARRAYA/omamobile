@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # extract-vendor-firmware: stage device-specific firmware from the owner's
 # own image. Pixel factory images support cheetah, panther, lynx, raven,
-# tegu, husky, akita and kodiak; dipper takes vendor, modem and Bluetooth
+# tegu, komodo, husky, akita and kodiak. Dipper takes vendor, modem and Bluetooth
 # partition roots, and enchilada images of those partitions (-d).
 #
 # Proprietary firmware is not ours to redistribute, so Omamobile never
@@ -36,11 +36,24 @@
 # missing tuning fails to load instead of falling back to the other speaker's
 # (or to linux-firmware's generic cirrus/cs35l41-dsp1-spk-prot.bin).
 #
-# The Pixel 7a (-d lynx; <board> is "google,gs201-lynx") takes only the
-# haptics files, the same five as cheetah's. Its Wi-Fi and Bluetooth are a
-# Qualcomm WCN6855, whose firmware comes from linux-firmware, and its AoC's
-# files wait for their driver, so there is no Broadcom check and no sensor
-# registry.
+# The Pixel 7a (-d lynx; <board> is "google,gs201-lynx") takes the haptics
+# files, the same five as cheetah's, the AoC's firmware (the Wi-Fi chip needs
+# the AoC running) and sensor list, and its Wi-Fi's (ath11k):
+#
+#   vendor/firmware/aoc.bin           -> aoc.bin
+#   vendor/etc/sensors/registry/      -> /usr/share/omamobile/sensors/registry/
+#   vendor/firmware/amss20.bin        -> ath11k/WCN6855/hw2.1/amss.bin
+#   vendor/firmware/m3.bin            -> ath11k/WCN6855/hw2.1/m3.bin
+#   vendor/firmware/regdb.bin         -> ath11k/WCN6855/hw2.1/regdb.bin
+#   vendor/firmware/bdwlan.elf        -> ath11k/WCN6855/hw2.1/board-2.bin
+#
+# All four Wi-Fi files, because linux-firmware 20261124's WCN6855 firmware
+# (WLAN.HSP.1.1) crashes on the board data of stock's CP4A.261205.008.B2,
+# whose own firmware is WLAN.HSP.2.0. bdwlan.elf goes
+# into ath11k's container under the board's name (qcom,calibration-variant).
+# bdwlan.elf_MMW (the mmWave model's) and bdwlang.elf are not taken. The
+# chip's Bluetooth firmware comes from linux-firmware, so there is no Broadcom
+# check.
 #
 # The Pixel 7 (-d panther; <board> is "google,gs201-panther") takes the same
 # files as cheetah under its own names, and also the video codec's:
@@ -133,6 +146,27 @@
 # is in another format, device/tegu/AUDIO-PLAN.md). The modem's and GNSS's
 # files are tools/extract-vendor-chroot's.
 #
+# The Pixel 9 Pro XL (-d komodo, <board> is "google,zumapro-komodo"):
+#
+#   vendor/firmware/cs40l26.wmfw                -> cs40l26.wmfw (BUZZGEN)
+#
+# Only the RAM firmware. The development phone's vendor image has a
+# different VIBEGEN revision in the optional wavetable. No tuning files,
+# AoC, speaker firmware or sensor registry are staged for this board.
+#
+# With -r G6BB_V27_KM4, also stage the set used on a BCM4390 rev 5 board:
+#
+#   vendor/firmware/fw_bcmdhd.bin_4390_b1        -> brcm/brcmfmac4390b1-pcie.<board>.bin
+#   vendor/firmware/bcmdhd.cal_USI_G6BB_6327_V27 -> brcm/brcmfmac4390b1-pcie.<board>.txt
+#   vendor/firmware/bcmdhd_clm.blob_4390_b1      -> brcm/brcmfmac4390b1-pcie.<board>.clm_blob
+#   vendor/firmware/bcmdhd_txcap.blob_4390_b1    -> brcm/brcmfmac4390b1-pcie.<board>.txcap_blob
+#   vendor/firmware/brcm/BCM_200.hcd             -> brcm/BCM.<board>.hcd
+#
+# Several radio revisions share this image. Its unsuffixed fw_bcmdhd.bin
+# and BCM.hcd belong to other revisions, and the Bluetooth destination
+# carries no revision. Select this set only for an independently identified
+# G6BB V27 module. The image alone cannot identify the installed radio.
+#
 # The Pixel 8 Pro (-d husky; <board> is "google,zuma-husky"): Wi-Fi, Bluetooth
 # and haptics:
 #
@@ -162,14 +196,15 @@
 # files wait for their drivers (device/husky/ROADMAP.md). An OTA's vendor.img
 # (from its payload.bin) works as SOURCE as well as a factory image.
 #
-# The Pixel 8a (-d akita; <board> is "google,zuma-akita"), Wi-Fi and
-# Bluetooth:
+# The Pixel 8a (-d akita; <board> is "google,zuma-akita"), Wi-Fi,
+# Bluetooth and the haptics:
 #
 #   vendor/firmware/fw_bcmdhd.bin_4383_a3     -> brcm/brcmfmac4383-pcie.<board>.bin         (brcmfmac)
 #   vendor/firmware/bcmdhd.cal_4383_a3        -> brcm/brcmfmac4383-pcie.<board>.txt         (NVRAM)
 #   vendor/firmware/bcmdhd_clm.blob_4383_a3   -> brcm/brcmfmac4383-pcie.<board>.clm_blob    (regulatory)
 #   vendor/firmware/bcmdhd_txcap.blob_4383_a3 -> brcm/brcmfmac4383-pcie.<board>.txcap_blob  (TX capabilities)
 #   vendor/firmware/brcm/BCM.hcd              -> brcm/BCM.<board>.hcd                       (btbcm)
+#   vendor/firmware/cs40l26*.{wmfw,bin}       -> the same five files as cheetah's
 #
 # The radio is the Pixel 9a's BCM4383, and a retail 8a's is the A3 (MP1.0;
 # its default fw_bcmdhd.bin is the same file as _4383_a3; _a0 and _a1 are
@@ -184,7 +219,10 @@
 # REL ... AK3_COB_ePA"), the file btbcm asks for under the board name. The
 # 9a's patch names the same chip, so the sanity check looks for the chip and
 # then the 8a's board, AK3, as husky's looks for _HK3; a 9a's patch is
-# refused even with -f. The other files wait for drivers.
+# refused even with -f. The haptics chip is the 8 Pro's CS40L26A at the
+# same address (stock's live tree), so it takes the same five files as
+# husky's (the vendor image has no cs40l26-dbc.bin; its cs40l26-calib.bin is
+# not copied, as on husky). The other files wait for drivers.
 # An OTA's vendor.img (from its payload.bin) works as SOURCE.
 #
 # The Pixel 11 Pro XL (-d kodiak; <board> is "google,malibu-kodiak"):
@@ -269,7 +307,7 @@ MAP=(
 
 usage() {
   cat <<USAGE
-Usage: extract-vendor-firmware [-o OUTDIR] [-w WORKDIR] [-f] SOURCE
+Usage: extract-vendor-firmware [-d DEV] [-o OUTDIR] [-w WORKDIR] [-f] SOURCE
 
   SOURCE   Google factory zip (<device>-*-factory-*.zip), the image-<device>-*.zip
            inside it, or a raw/sparse vendor.img. For dipper, a local backup
@@ -280,7 +318,10 @@ Usage: extract-vendor-firmware [-o OUTDIR] [-w WORKDIR] [-f] SOURCE
   -o DIR   staging root to write into (default: ./out/vendor-firmware); a
            successful run replaces this script's earlier outputs there
   -w DIR   scratch directory for the ~1 GB vendor.img (default: a temp dir in \$TMPDIR)
-  -d DEV   cheetah (default), panther, lynx, raven, tegu, husky, akita, kodiak, dipper or enchilada
+  -d DEV   cheetah (default), panther, lynx, raven, tegu, komodo, husky, akita, kodiak, dipper or enchilada
+  -r RADIO komodo: add Wi-Fi and Bluetooth for G6BB_V27_KM4 (BCM4390 B1)
+           only if you have identified this module on your phone. Without -r
+           only cs40l26.wmfw is staged, replacing any earlier output
   -s SKU   husky: the hardware SKU (androidboot.hardware.sku), which picks the NVRAM
   -f       skip the device checks (android-info.txt board=$DEVICE, the vendor build.prop;
            enchilada's modem image build); dipper always requires vendor/build.prop
@@ -302,12 +343,13 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null || die "$1 not found ($2)"; }
 
 OUT="./out/vendor-firmware" WORK="" FORCE="" CAMERA_APEX="" DEVICE_OPT=cheetah
-SKU=""
-while getopts "o:w:c:d:s:fh" opt; do
+SKU="" RADIO=""
+while getopts "o:w:c:d:s:r:fh" opt; do
   case $opt in
     o) OUT=$OPTARG ;;
     d) DEVICE_OPT=$OPTARG ;;
     s) SKU=$OPTARG ;;
+    r) RADIO=${OPTARG:-unknown} ;;
     c) CAMERA_APEX=$(realpath -m -- "$OPTARG") ;;
     w) WORK=$OPTARG ;;
     f) FORCE=1 ;;
@@ -330,16 +372,23 @@ case $DEVICE_OPT in
     # panther only so far
     MAP+=("firmware/mfc_fw.bin|s5p-mfc-v15.fw") ;;
   lynx)
-    # Pixel 7a: the CS40L26 haptics files only (see the header)
+    # Pixel 7a: the CS40L26 haptics files, the AoC's firmware and the WCN6855's
+    # Wi-Fi files (see the header); bdwlan.elf is packed into board-2.bin below
+    ATH11K_FW="ath11k/WCN6855/hw2.1"
     BOARD="google,gs201-lynx"
     DEVICE="lynx"
-    BT_CHIP=""
+    WIFI_CHIP="" BT_CHIP=""
     MAP=(
       "firmware/cs40l26.wmfw|cs40l26.wmfw"
       "firmware/cs40l26.bin|cs40l26.bin"
       "firmware/cs40l26-svc.bin|cs40l26-svc.bin"
       "firmware/cs40l26-dvl.bin|cs40l26-dvl.bin"
       "firmware/cs40l26-calib.wmfw|cs40l26-calib.wmfw"
+      "firmware/aoc.bin|aoc.bin"
+      "firmware/amss20.bin|$ATH11K_FW/amss.bin"
+      "firmware/m3.bin|$ATH11K_FW/m3.bin"
+      "firmware/regdb.bin|$ATH11K_FW/regdb.bin"
+      "firmware/bdwlan.elf|$ATH11K_FW/board-2.bin"
     ) ;;
   raven)
     # Pixel 6 Pro: Wi-Fi, Bluetooth, the AoC, the speaker amplifiers'
@@ -387,6 +436,24 @@ case $DEVICE_OPT in
       "firmware/cs40l26-dvl.bin|cs40l26-dvl.bin"
       "firmware/cs40l26-calib.wmfw|cs40l26-calib.wmfw"
     ) ;;
+  komodo)
+    BOARD="google,zumapro-komodo"
+    DEVICE="komodo"
+    WIFI_CHIP="" BT_CHIP=""
+    MAP=("firmware/cs40l26.wmfw|cs40l26.wmfw")
+    if [[ -n $RADIO ]]; then
+      [[ $RADIO == G6BB_V27_KM4 ]] || die "unsupported Komodo radio (expected G6BB_V27_KM4)"
+      FW_BASE="brcmfmac4390b1-pcie"
+      WIFI_CHIP="4390b1"
+      BT_CHIP="BCM4390B1"
+      MAP+=(
+        "firmware/fw_bcmdhd.bin_4390_b1|brcm/$FW_BASE.$BOARD.bin"
+        "firmware/bcmdhd.cal_USI_G6BB_6327_V27|brcm/$FW_BASE.$BOARD.txt"
+        "firmware/bcmdhd_clm.blob_4390_b1|brcm/$FW_BASE.$BOARD.clm_blob"
+        "firmware/bcmdhd_txcap.blob_4390_b1|brcm/$FW_BASE.$BOARD.txcap_blob"
+        "firmware/brcm/BCM_200.hcd|brcm/BCM.$BOARD.hcd"
+      )
+    fi ;;
   husky)
     # Pixel 8 Pro: Wi-Fi (BCM4398 D0) with the NVRAM for the SKU's region,
     # Bluetooth and the haptics files (the header). BT_CHIP is the module and
@@ -434,6 +501,11 @@ case $DEVICE_OPT in
       "firmware/bcmdhd_clm.blob_4383_a3|brcm/$FW_BASE.$BOARD.clm_blob"
       "firmware/bcmdhd_txcap.blob_4383_a3|brcm/$FW_BASE.$BOARD.txcap_blob"
       "firmware/brcm/BCM.hcd|brcm/BCM.$BOARD.hcd"
+      "firmware/cs40l26.wmfw|cs40l26.wmfw"
+      "firmware/cs40l26.bin|cs40l26.bin"
+      "firmware/cs40l26-svc.bin|cs40l26-svc.bin"
+      "firmware/cs40l26-dvl.bin|cs40l26-dvl.bin"
+      "firmware/cs40l26-calib.wmfw|cs40l26-calib.wmfw"
     ) ;;
   kodiak)
     # Pixel 11 Pro XL: Wi-Fi (BCM4390 B1), Bluetooth (BCM4390B1), AoC under
@@ -485,8 +557,9 @@ case $DEVICE_OPT in
       "bluetooth/image/crnv21.bin|qca/OnePlus/enchilada/crnv21.bin"
       "bluetooth/image/crbtfw21.tlv|qca/crbtfw21.tlv"
     ) ;;
-  *) die "unknown device $DEVICE_OPT (cheetah, panther, raven, tegu, husky, akita, kodiak, dipper or enchilada)" ;;
+  *) die "unknown device $DEVICE_OPT (cheetah, panther, lynx, raven, tegu, komodo, husky, akita, kodiak, dipper or enchilada)" ;;
 esac
+[[ $DEVICE == komodo || -z $RADIO ]] || die "-r is for komodo only"
 [[ $DEVICE == husky || -z $SKU ]] || die "-s is for husky only"
 # The camera data flow (tools/extract-camera-data) exists for cheetah only
 [[ $DEVICE == cheetah || -z $CAMERA_APEX ]] || die "-c is cheetah's (no camera support for $DEVICE yet)"
@@ -784,9 +857,8 @@ done
 
 # The AoC's sensor registry (which sensors this board has, their buses and
 # settings), read by omamobile-sensor-proxy; without it only virtual sensors.
-# akita and lynx have no AoC driver yet, and dipper and enchilada no AoC, so
-# they skip it.
-if [[ $DEVICE != akita && $DEVICE != lynx && -z $OWN_PARTS ]]; then
+# No AoC staged for akita, komodo, dipper or enchilada.
+if [[ $DEVICE != akita && $DEVICE != komodo && -z $OWN_PARTS ]]; then
   reg="$new/usr/share/omamobile/sensors"
   get_dir etc/sensors/registry "$reg" ||
     die "/vendor/etc/sensors/registry is missing from this image or could not be copied"
@@ -804,13 +876,19 @@ fi
 
 # Sanity checks: right chip, text NVRAM, Cirrus file formats.
 brcm="$dest/brcm"
-if [[ -z $OWN_PARTS && $DEVICE != lynx ]]; then
+if [[ -z $OWN_PARTS && -n $WIFI_CHIP ]]; then
   grep -aq "$WIFI_CHIP-roml" "$brcm/$FW_BASE.$BOARD.bin" ||
     die "fw_bcmdhd.bin is not a $WIFI_CHIP PCIe firmware"
   [[ -z $BT_CHIP ]] || grep -aq "$BT_CHIP" "$brcm/BCM.$BOARD.hcd" ||
     die "BCM.hcd is not a ${BT_NAME:-$BT_CHIP} Bluetooth patch"
   grep -aq '^NVRAMRev=' "$brcm/$FW_BASE.$BOARD.txt" ||
     die "bcmdhd.cal does not look like a Broadcom text NVRAM"
+  if [[ $DEVICE == komodo ]]; then
+    grep -aqF "$RADIO" "$brcm/BCM.$BOARD.hcd" ||
+      die "BCM_200.hcd is missing the $RADIO board string"
+    grep -aqF G6BB "$brcm/$FW_BASE.$BOARD.txt" && grep -aqF 4390B1 "$brcm/$FW_BASE.$BOARD.txt" ||
+      die "expected G6BB BCM4390 B1 NVRAM"
+  fi
 fi
 wmfw_halo() { # WMFW, Halo core (4): what cs_dsp accepts for this part
   [[ "$(head -c4 "$dest/$1")" == WMFW && "$(od -An -tu1 -j10 -N1 "$dest/$1" | tr -d ' ')" == 4 ]] ||
@@ -830,13 +908,41 @@ if [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == raven ]]; then
       die "the $f speaker tuning is not a WMDR coefficient file"
   done
 fi
-# The CS40L26 haptics (the gs201 phones, lynx among them, tegu, husky and kodiak)
-if [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == lynx || $DEVICE == tegu || $DEVICE == husky || $DEVICE == kodiak ]]; then
-  for f in cs40l26.wmfw cs40l26-calib.wmfw; do wmfw_halo "$f"; done
+# The CS40L26 haptics. Komodo stages only the RAM firmware.
+if [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == lynx || $DEVICE == tegu || $DEVICE == husky || $DEVICE == akita || $DEVICE == kodiak || $DEVICE == komodo ]]; then
+  wmfw_halo cs40l26.wmfw
+  [[ $DEVICE == komodo ]] || wmfw_halo cs40l26-calib.wmfw
   grep -aq 'FIRMWARE_CS40L26' "$dest/cs40l26.wmfw" ||
     die "cs40l26.wmfw is not a CS40L26 firmware"
   grep -aq 'BUZZ_EFFECTS2_BUZZ_LEVEL' "$dest/cs40l26.wmfw" ||
     die "cs40l26.wmfw has no buzz generator (cs40l26-vibra needs BUZZGEN)"
+fi
+# The Pixel 7a's Wi-Fi: the right firmware, and the board data in ath11k's
+# container (ath11k_core_fetch_board_data_api_n: a magic, then elements of id,
+# length and data padded to 4 bytes; a board element (0) holds its name (0)
+# and its data (1)). The chip has no board ID of its own (255), so ath11k
+# asks for this name once the device tree gives the calibration variant.
+if [[ $DEVICE == lynx ]]; then
+  need python3 "install python3"
+  for f in amss.bin m3.bin board-2.bin; do
+    [[ $(od -An -tx1 -N4 "$dest/$ATH11K_FW/$f" | tr -d ' ') == 7f454c46 ]] ||
+      die "the Wi-Fi file for $f is not an ELF file"
+  done
+  wlan_ver=$(grep -aom1 'QC_IMAGE_VERSION_STRING=WLAN\.HSP\.[A-Za-z0-9._-]*' "$dest/$ATH11K_FW/amss.bin" | sed -n '1s/.*=//p') || true
+  [[ -n $wlan_ver ]] || die "amss20.bin is not a WCN6855 Wi-Fi firmware"
+  python3 -I - "$dest/$ATH11K_FW/board-2.bin" "$BOARD" <<'PY' || die "bdwlan.elf could not be packed into board-2.bin"
+import struct, sys
+path, variant = sys.argv[1:]
+def pad(data):
+    return data + bytes(-len(data) % 4)
+def element(ident, data):
+    return struct.pack("<II", ident, len(data)) + pad(data)
+name = ("bus=pci,vendor=17cb,device=1103,subsystem-vendor=17cb,"
+        "subsystem-device=0108,qmi-chip-id=2,qmi-board-id=255,variant=" + variant)
+board = open(path, "rb").read()
+packed = pad(b"QCA-ATH11K-BOARD\0") + element(0, element(0, name.encode()) + element(1, board))
+open(path, "wb").write(packed)
+PY
 fi
 # The gs201 phones' media deltas
 if [[ $DEVICE == cheetah || $DEVICE == panther ]]; then
@@ -847,7 +953,7 @@ if [[ $DEVICE == cheetah || $DEVICE == panther ]]; then
       "$dest/cirrus/cs35l41-$DEVICE-$f-media-delta.txt" || die "the $f media delta is not a word list"
   done
 fi
-if [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == lynx || $DEVICE == tegu || $DEVICE == husky || $DEVICE == kodiak ]]; then
+if [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == lynx || $DEVICE == tegu || $DEVICE == husky || $DEVICE == akita || $DEVICE == kodiak ]]; then
   for f in cs40l26.bin cs40l26-svc.bin cs40l26-dvl.bin; do
     [[ "$(head -c4 "$dest/$f")" == WMDR ]] || die "$f is not a WMDR coefficient file"
   done
@@ -934,9 +1040,13 @@ PY
 fi
 
 ver= bt=""
-if [[ -z $OWN_PARTS && $DEVICE != lynx ]]; then
+if [[ -z $OWN_PARTS && -n $WIFI_CHIP ]]; then
   ver=$(grep -ao 'Version=[0-9.]* ([^)]*)' "$brcm/$FW_BASE.$BOARD.bin" | sed -n 1p)
-  [[ -z $BT_CHIP ]] || bt=$(grep -ao "$BT_CHIP[^[]*" "$brcm/BCM.$BOARD.hcd" | sed -n 1p)
+  if [[ $DEVICE == komodo ]]; then
+    bt="$BT_CHIP $RADIO"
+  else
+    [[ -z $BT_CHIP ]] || bt=$(grep -ao "$BT_CHIP[^[]*" "$brcm/BCM.$BOARD.hcd" | sed -n 1p)
+  fi
 fi
 (cd "$dest" && find . -type f -printf '%P\n' | LC_ALL=C sort | xargs sha256sum -- > "$new/vendor-firmware.sha256")
 # The checksum list names exactly the mapped files
@@ -946,8 +1056,10 @@ cut -c67- "$new/vendor-firmware.sha256" | cmp -s - "$stage/expected" ||
 
 if [[ $DEVICE == dipper ]]; then
   say "Mapped Dipper firmware and split Qualcomm modem segments"
+elif [[ $DEVICE == komodo && -z $RADIO ]]; then
+  say "Wi-Fi and Bluetooth skipped (no -r radio selection)"
 elif [[ $DEVICE == lynx ]]; then
-  say "Wi-Fi and Bluetooth: linux-firmware's (Qualcomm WCN6855), nothing from this image"
+  say "Wi-Fi firmware: $wlan_ver (Qualcomm WCN6855); Bluetooth's comes from linux-firmware"
 elif [[ $DEVICE == enchilada ]]; then
   say "Mapped OnePlus 6 firmware: ${#SPLIT[@]} split Qualcomm images with their segments, mba, wlanmdsp and Bluetooth's rampatch and NVM"
 else
@@ -960,6 +1072,7 @@ fi
 [[ -z $BT_CHIP ]] || say "Bluetooth patch: ${bt:-unknown version}"
 [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == lynx || $DEVICE == tegu || $DEVICE == husky || $DEVICE == kodiak ]] &&
   say "Haptics firmware: cs40l26.wmfw ($(stat -c %s "$dest/cs40l26.wmfw") bytes) and its wavetable"
+[[ $DEVICE == komodo ]] && say "Haptics firmware: cs40l26.wmfw only"
 [[ $DEVICE == panther ]] &&
   say "Video codec firmware: s5p-mfc-v15.fw (version 0x$mfc_ver)"
 [[ $DEVICE == tegu || $DEVICE == kodiak ]] &&

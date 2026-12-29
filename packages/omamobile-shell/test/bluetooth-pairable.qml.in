@@ -24,6 +24,8 @@ TestCase {
     signal backRequested()
     signal powerToggleRequested()
     readonly property int visibleSeconds: 120
+    property var detached: []
+    function execDetached(command) { detached = detached.concat([command.join(" ")]) }
     property alias agentProcess: agent
 
     // Quickshell.Io's Process and SplitParser, as far as the panel uses them.
@@ -68,11 +70,13 @@ TestCase {
         property bool bonded: false
         property bool trusted: false
         property bool pairing: false
+        property bool blocked: false
         property bool batteryAvailable: false
         property real battery: 0
         property int pairCalls: 0
         function pair() { pairCalls++ }
         function connect() {}
+        function disconnect() {}
     }
 
     Item { id: panel }
@@ -183,6 +187,45 @@ TestCase {
         root.fail("AA", "Device out of range")
         compare(fake.pairable, false)
         root.close()
+    }
+
+    function test_helperReadyAfterTheTap() {
+        fake.devices = { values: [device] }
+        root.open()
+        root.connectDevice("AA")
+        ready()              // it didn't get this connect, so it sends no result
+        device.connected = true
+        root.checkAction()
+        compare(root.actionKind, "", "the connect is finished")
+        compare(root.failureText, "")
+        root.pairDevice("AA")
+        verify(root.actionViaHelper)
+        device.paired = true
+        root.checkAction()
+        compare(root.actionKind, "pair", "the helper's own pairing waits for its result")
+        // The helper dies and comes back: it knows nothing of that pairing.
+        root.agentProcess.running = false
+        root.agentProcess.exited(1)
+        root.agentProcess.running = true
+        ready()
+        root.checkAction()
+        compare(root.actionKind, "", "the panel finishes it")
+        root.close()
+        device.connected = false
+        device.paired = false
+    }
+
+    function test_disconnectWithoutHelperBlocksForTwoMinutes() {
+        fake.devices = { values: [device] }
+        root.detached = []
+        root.open()
+        root.sheetAddress = "AA"
+        root.disconnectSheet()
+        verify(device.blocked)
+        compare(root.detached.join(), "systemd-run --user --quiet --collect --on-active=120 bluetoothctl unblock AA")
+        root.finishAction()
+        root.close()
+        device.blocked = false
     }
 
     function test_ownersPairableLeftAlone() {

@@ -58,11 +58,12 @@ out=$(SW=0x09 "$script" --once)
 [[ $out != *"closing"* ]] || fail "a closed switch was logged as closed again"
 
 # The cable out: the switch reads open (as the chip leaves it), but with no
-# VBUS nothing is written and nothing is logged beyond the watch line
+# VBUS nothing is written and nothing is logged beyond the watch line and
+# the first gadget state (each later line is a change)
 : > "$TEST_LOG"
 out=$(PW=0x00 SW=0x00 "$script" --once)
 [[ $(calls) == "power" ]] || fail "the cable out still read or wrote the switch: $(calls)"
-[[ $(printf '%s\n' "$out" | grep -c .) == 1 && $out == *"watching"* ]] || fail "the cable out wrote to the journal: $out"
+[[ $(printf '%s\n' "$out" | grep -c .) == 2 && $out == *"watching"* && $out == *"gadget not attached"* ]] || fail "the cable out wrote to the journal: $out"
 
 : > "$TEST_LOG"; ln -s /dev/null "$OMAMOBILE_TEGU_ROOT/sys/bus/i2c/devices/21-0025/driver"
 out=$(SW=0x00 "$script" --once)

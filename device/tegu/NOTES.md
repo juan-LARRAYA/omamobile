@@ -117,7 +117,7 @@ modules-push`, without a new boot image. Omarchy 4.0.6 on the phone.
 
 Kernel `7.3.0-rc6-omamobile-push1-gd00d9fd2272f`, a local build: `omamobile`
 with kernel #178, #103 and #164's camera device tree merged, the lc898129
-driver ([kernel #213](https://github.com/derekross/linux-omamobile/pull/213)) and a lens node for it (below).
+driver ([kernel #213](https://github.com/omamobile/linux-omamobile/pull/213)) and a lens node for it (below).
 
 - [V] **The controller:** the main module's focus and OIS controller is an
   onsemi LC898129 at `0x24` on the main camera's bus (`hsi2c_5`, i2c-3),
@@ -154,7 +154,7 @@ driver ([kernel #213](https://github.com/derekross/linux-omamobile/pull/213)) an
   rose steadily towards 0 and fell towards 4095; the picture before the
   first write matched 4095. So 0 is the near end and 4095 the far end
   [I: the far end not yet checked on a distant scene].
-- [V] **The driver:** `lc898129` ([kernel #213](https://github.com/derekross/linux-omamobile/pull/213)) is a V4L2 lens subdev,
+- [V] **The driver:** `lc898129` ([kernel #213](https://github.com/omamobile/linux-omamobile/pull/213)) is a V4L2 lens subdev,
   `V4L2_CID_FOCUS_ABSOLUTE` 0-4095 with higher values closer (it writes
   4095 minus the value). The `s5kgn1` driver powers it through
   `lens-focus` while streaming, as for the 7 Pro's SEM1215SA. The node:
@@ -468,7 +468,7 @@ run had one thing in its way that the package boot no longer does by itself.
   allow_lhbm-and-brightness check). A DPMS off and on through Hyprland
   cleared it, and so did a later power-key press, which is the wake the
   shell handles fully. Cause and fix are in omamobile-shell
-  <https://github.com/derekross/omamobile/pull/183>: a touch wake from
+  <https://github.com/omamobile/omamobile/pull/183>: a touch wake from
   s2idle got no `omamobile-keys wake`, so Hyprland never re-enabled the
   display; it now runs the same wake as the power key. The panel driver
   refusing LHBM in that state is the safe behaviour and stays.
@@ -554,7 +554,7 @@ run had one thing in its way that the package boot no longer does by itself.
 ## 2026-10-29: the device package boot, and what this row rests on
 
 The palmtop's bring-up runs from `omamobile-device-tegu` 0.2.0
-(<https://github.com/derekross/omamobile/pull/152>) since the 12:28
+(<https://github.com/omamobile/omamobile/pull/152>) since the 12:28
 local boot on 2026-10-29, release
 `7.3.0-rc6-omamobile-tegu-s2mpg15-m1-g991042e2eff3-dirty` (the unpublished
 integration tree; the board device tree is in review as linux-omamobile
@@ -668,7 +668,7 @@ with nothing but Bluetooth starting resets again at that time, start here.
 ## 2026-10-28: the second 9a (the phone behind #74)
 
 These results are from a second retail Pixel 9a, the one behind
-<https://github.com/derekross/omamobile/pull/74>. They don't replace
+<https://github.com/omamobile/omamobile/pull/74>. They don't replace
 the palmtop's results in the entries around this one.
 
 **Slot A, as it stands:** stock `CP3A.261005.005` (Android 17, October
@@ -764,7 +764,7 @@ integration tree), DTB with the TCPC as a dual-role port.
   fragment (the TCPC as dual-role with `vbus-supply`, the graph to dwc3) and
   the RT9470 bring-up module that writes OTG_EN, JEITA_EN and the watchdog
   bits. They are on the kernel bring-up branch
-  derekross/linux-omamobile#127, with the plan and runbook in #136.
+  omamobile/linux-omamobile#127, with the plan and runbook in #136.
   This supersedes #100's "the eUSB2 repeater doesn't take the host role
   yet".
 - **How the cable swaps were covered** [V]: attended, with W4HO at the
@@ -808,7 +808,7 @@ integration tree), DTB with the TCPC as a dual-role port.
   adapter off and on through neard (a fresh NCI init) brings it back, so
   the sleep hook has to power the adapter off before the sleep and on
   after it, not only stop polling (10-29: not needed with
-  https://github.com/derekross/linux-omamobile/pull/131, and a
+  https://github.com/omamobile/linux-omamobile/pull/131, and a
   power-off hook failed to wake once; see #137).
 - **Fingerprint calibration** [V]: the HAL injects it itself
   (`injectMtCali`), reading a 112-byte header at offset 0 of
@@ -1166,7 +1166,7 @@ not evidence for #45. Unplugged cold boot and production packaging remain
 open; these results do not qualify those gates.
 
 The selected subsystem source and disabled board resources are being
-curated for separate kernel reviews in [tracking #28](https://github.com/derekross/omamobile/issues/28).
+curated for separate kernel reviews in [tracking #28](https://github.com/omamobile/omamobile/issues/28).
 Public main still lacks the complete board integration and install recipe.
 Do not enable the staged descriptor or infer Wi-Fi, charging/thermal,
 Bluetooth, haptics, sensors, audio, cameras or fingerprint support from this
@@ -1493,7 +1493,7 @@ the fresh backup and before/after checks described above.
 ### Approved B-success operation after layout review, 2026-10-22
 
 The maintainer approved only `omamobile-bootctl mark-successful` for B in
-[review 5622088453](https://github.com/derekross/omamobile/pull/24#pullrequestreview-5622088453).
+[review 5622088453](https://github.com/omamobile/omamobile/pull/24#pullrequestreview-5622088453).
 A further ordinary B boot used explicit Fastboot serial selection and no
 slot reselection, flash or retry refresh. On the guarded native root, a
 fresh full devinfo backup was saved privately and its checksum matched

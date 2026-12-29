@@ -109,24 +109,46 @@ cmd_init() {
   echo "  systemctl start waydroid-container, then (as the user) waydroid session start."
 }
 
+# fw_add COMMENT RULE...: add our rule, unless the user has one for the same
+# traffic. ufw keeps one rule per match, whatever its action, log setting or
+# comment, so ours would replace theirs and "firewall off" would delete it.
+fw_add() {
+  local comment=$1 added line same a; shift
+  added=$(ufw show added)
+  while IFS= read -r line; do
+    same=${line%% comment \'*}
+    for a in deny reject limit; do same=${same/ $a / allow }; done
+    same=${same/ waydroid0 log-all/ waydroid0}
+    same=${same/ waydroid0 log/ waydroid0}
+    if [[ $same == "ufw $*" && $line != "ufw $* comment '$comment'" ]]; then
+      echo "Keeping your own rule instead of ours: $line"
+      return 0
+    fi
+  done <<<"$added"
+  ufw "$@" comment "$comment"
+}
+
 cmd_firewall() {
   need_root
   command -v ufw >/dev/null || die "ufw is not installed"
-  local verb=${1:-}
+  local verb=${1:-} rc=0
   case $verb in
     on)
       # Android's DHCP and DNS go to dnsmasq on the host's side of the
       # bridge; everything else is forwarded and masqueraded by
       # waydroid-net.sh. ufw's default forward policy is DROP, and every
       # netfilter base chain must accept a packet, so ufw needs its own rules.
-      ufw allow in on waydroid0 to any port 67 proto udp comment 'omamobile-waydroid DHCP'
-      ufw allow in on waydroid0 to any port 53 comment 'omamobile-waydroid DNS'
-      ufw route allow in on waydroid0 comment 'omamobile-waydroid out'
+      fw_add 'omamobile-waydroid DHCP' allow in on waydroid0 to any port 67 proto udp
+      fw_add 'omamobile-waydroid DNS' allow in on waydroid0 to any port 53
+      fw_add 'omamobile-waydroid out' route allow in on waydroid0
       ;;
     off)
-      ufw --force delete allow in on waydroid0 to any port 67 proto udp || true
-      ufw --force delete allow in on waydroid0 to any port 53 || true
-      ufw --force delete route allow in on waydroid0 || true
+      # With the comment ufw deletes only our rules. One that isn't there is
+      # no error to ufw.
+      ufw --force delete allow in on waydroid0 to any port 67 proto udp comment 'omamobile-waydroid DHCP' || rc=1
+      ufw --force delete allow in on waydroid0 to any port 53 comment 'omamobile-waydroid DNS' || rc=1
+      ufw --force route delete allow in on waydroid0 comment 'omamobile-waydroid out' || rc=1
+      [[ $rc == 0 ]] || die "ufw did not remove every rule; see: ufw show added"
       ;;
     *) die "firewall on|off" ;;
   esac

@@ -6,7 +6,9 @@ On start it makes sure the AoC's sensor registry is loaded, as Android's sensor
 HAL does once per AoC boot (see usf.load_registry): the stock registry scripts
 (Google's files, installed from the phone's own vendor partition, never
 shipped), then this phone's factory calibration from persist:/sensors/registry,
-read with debugfs (read-only; persist is never mounted or written). The AoC
+read with debugfs (read-only; persist is never mounted or written), then the
+owner's own scripts from /etc/omamobile/sensors/registry, last so that they
+win (a replacement display's proximity thresholds, for one). The AoC
 then probes its physical sensors, which needs their supplies on
 (gs201_aoc_rails, loaded by omamobile-aoc-start before the firmware).
 
@@ -30,6 +32,13 @@ import usf
 REGISTRY_DIRS = ('/usr/share/omamobile/sensors/registry',
                  '/usr/share/omamobile/sensors/registry/append')
 PERSIST_REGISTRY = '/sensors/registry'
+# The owner's registry scripts, loaded after the factory calibration: values
+# for this phone that neither Google's scripts nor persist have. A display
+# that isn't Google's lets more of the proximity sensor's own infrared back
+# into it (a 7 Pro with an aftermarket OLED read about 130 with nothing in
+# front, a hand about 870, against near/far thresholds of 50/30): its
+# thresholds go here.
+LOCAL_REGISTRY = os.environ.get('OMAMOBILE_SENSORS_LOCAL_REGISTRY', '/etc/omamobile/sensors/registry')
 # The AoC probes its physical sensors once, when the registry is loaded. On a
 # boot where the registry was loaded about a second after the AoC came up, the
 # LSM6DSV accelerometer (I3C) never appeared while the I2C sensors did; loaded
@@ -346,9 +355,16 @@ class UsfBackend:
         with tempfile.TemporaryDirectory() as cal:
             factory_calibration(cal)
             dirs = [d for d in REGISTRY_DIRS if os.path.isdir(d)] + [cal]
+            if os.path.isdir(LOCAL_REGISTRY):
+                dirs.append(LOCAL_REGISTRY)
             if not any(os.path.isdir(d) for d in REGISTRY_DIRS):
                 log('no sensor registry in /usr/share/omamobile/sensors/registry: only virtual sensors')
-            usf.load_registry(self.client, dirs, usf.device_cdt(), out=sys.stderr)
+            # The owner's own scripts are loaded softly: a hand-written file the
+            # AoC refuses is logged and skipped, so a typo in it can't stop the
+            # stock values and the calibration from loading (no sensors at all
+            # until a reboot). The stock dirs and the calibration still raise.
+            usf.load_registry(self.client, dirs, usf.device_cdt(), out=sys.stderr,
+                              optional_dirs=[LOCAL_REGISTRY])
 
     def _find_sensors(self):
         # The AoC probes its sensors asynchronously after the registry loads.

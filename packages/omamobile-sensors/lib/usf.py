@@ -1351,25 +1351,38 @@ def device_cdt():
     return (product << 16) | (stage << 12) | (major << 8) | (minor << 4) | variant
 
 
-def load_registry(c, dirs, cdt, out=sys.stdout, panel_props=None):
+def load_registry(c, dirs, cdt, out=sys.stdout, panel_props=None, optional_dirs=()):
     """What Android's sensor HAL does once per AoC boot (SensorHal::LoadRegistry):
     every *.reg script of each directory, in order, as RegistryLoadScript, then
     "/" loaded=1. It writes only the AoC's registry, in its RAM.
     panel_props, e.g. panel_registry_props("sdc-s6e3hc4"), is written to
     /dev/display_info/0 first, as SensorHal::Connect does with
-    AddPanelInfosToRegistry right before LoadRegistry."""
+    AddPanelInfosToRegistry right before LoadRegistry.
+    A directory in optional_dirs holds the owner's own scripts: a script the
+    AoC refuses there is logged with its name and skipped, and the load still
+    ends with "/" loaded=1 on the scripts that were accepted. A refusal in any
+    other directory (the stock registry, the factory calibration) still raises,
+    since those are values the sensors are known to need."""
     reg = c.get_server(UUID_REGISTRY)
     if panel_props:
         c.registry_set(reg, '/dev/display_info/0', panel_props)
         print('registry /dev/display_info/0: %s' % ', '.join('%s=%s' % kv for kv in panel_props), file=out)
+    optional = {os.path.abspath(d) for d in optional_dirs}
     for d in dirs:
+        soft = os.path.abspath(d) in optional
         for name in sorted(os.listdir(d)):
             path = os.path.join(d, name)
             if not name.endswith('.reg') or not os.path.isfile(path):
                 continue
             with open(path, 'rb') as f:
                 text = f.read()
-            c.registry_load_script(reg, text, cdt)
+            try:
+                c.registry_load_script(reg, text, cdt)
+            except UsfError as e:
+                if not soft:
+                    raise
+                print('skipped %s: the AoC refused it (%s)' % (path, e), file=out)
+                continue
             print('loaded %s (%d bytes)' % (path, len(text)), file=out)
     c.registry_set(reg, '/', [('loaded', '1')])
     print('registry "/" loaded=1 (CDT %#x)' % cdt, file=out)

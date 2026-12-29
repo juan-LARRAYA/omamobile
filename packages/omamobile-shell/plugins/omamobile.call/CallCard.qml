@@ -24,6 +24,9 @@ import "CallModel.js" as CallModel
 // controls doesn't fit under the caller) the caller takes the left half
 // and the controls the right, each centred in the height; the swipe
 // threshold, the targets and the reply sheet are the same.
+//
+// On a short screen (a Pixel 7a's is 360x800) the caller moves up and the
+// avatar gives way, so the name and number stay clear of "Reply".
 Item {
   id: card
 
@@ -57,6 +60,8 @@ Item {
   readonly property color endColor: "#d9362b"
   property bool showReplies: false
   readonly property bool wide: width > height
+  // Upright: "Reply", the swipe track and its hint.
+  readonly property real ringHeight: 420
 
   // ---------------------------------------------------------------- backdrop
 
@@ -85,11 +90,17 @@ Item {
     objectName: "caller"
     readonly property real column: card.wide ? card.width / 2 : card.width
     x: Math.round((column - width) / 2)
-    y: card.wide ? Math.round((card.height - height) / 2) : Math.round(card.height * 0.13)
+    y: card.wide ? Math.round((card.height - height) / 2) : Math.round(Math.min(card.height * 0.13, Math.max(48, 48 + (card.height - 800) * 0.37)))
     width: column - 48
     spacing: 14
 
+    // The avatar takes what the texts leave above the ring controls. The
+    // same in a call, so that answering doesn't move the caller.
+    readonly property real texts: stateText.height + 10 + 6 + title.height + 4 * spacing + (subtitle.visible ? subtitle.height + spacing : 0)
+    readonly property real avatar: card.wide ? 196 : Math.max(96, Math.min(196, Math.floor(card.height - card.ringHeight - 16 - y - texts)))
+
     Text {
+      id: stateText
       anchors.horizontalCenter: parent.horizontalCenter
       textFormat: Text.PlainText
       text: CallModel.stateLabel(card.call, card.nowMs)
@@ -104,9 +115,11 @@ Item {
 
     // The avatar, with rings that breathe while it rings.
     Item {
+      id: avatarBox
       anchors.horizontalCenter: parent.horizontalCenter
-      width: 196
-      height: 196
+      width: caller.avatar
+      height: width
+      readonly property real disc: Math.round(width * 136 / 196)
 
       Repeater {
         model: card.ringing ? 2 : 0
@@ -114,8 +127,8 @@ Item {
           id: ring
           required property int index
           anchors.centerIn: parent
-          width: 136
-          height: 136
+          width: avatarBox.disc
+          height: width
           radius: width / 2
           color: "transparent"
           border.width: 2
@@ -138,8 +151,8 @@ Item {
 
       Rectangle {
         anchors.centerIn: parent
-        width: 136
-        height: 136
+        width: avatarBox.disc
+        height: width
         radius: width / 2
         color: Qt.rgba(card.accent.r, card.accent.g, card.accent.b, 0.22)
         border.width: 1
@@ -151,7 +164,7 @@ Item {
           text: CallModel.initials(card.call)
           color: card.foreground
           font.family: Style.font.family
-          font.pixelSize: 54
+          font.pixelSize: Math.round(avatarBox.disc * 54 / 136)
           font.bold: true
         }
       }
@@ -160,13 +173,14 @@ Item {
     Item { width: 1; height: 6 }
 
     Text {
+      id: title
       width: parent.width
       horizontalAlignment: Text.AlignHCenter
       textFormat: Text.PlainText
       text: CallModel.title(card.call)
       color: card.foreground
       font.family: Style.font.family
-      font.pixelSize: 38
+      font.pixelSize: !card.wide && card.height < 900 ? 30 : 38
       font.bold: true
       wrapMode: Text.Wrap
       maximumLineCount: 2
@@ -174,6 +188,7 @@ Item {
     }
 
     Text {
+      id: subtitle
       width: parent.width
       visible: text !== ""
       horizontalAlignment: Text.AlignHCenter
@@ -194,11 +209,12 @@ Item {
     x: card.wide ? Math.round(card.width / 2) : 0
     y: card.height - height
     width: card.width - x
-    height: card.wide ? card.height : 420
+    height: card.wide ? card.height : card.ringHeight
 
     // "Reply": decline with a canned message.
     Pill {
       id: replyButton
+      objectName: "replyButton"
       anchors.horizontalCenter: parent.horizontalCenter
       y: card.wide ? track.y - height - 16 : 0
       visible: card.replies.length > 0 && !!card.call && card.call.number !== ""

@@ -1,0 +1,68 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# A stop in the middle of the AoC's or the display's start (a restart of the
+# phone) removes the hang marker; a timeout, a SIGKILL, a marker from an
+# earlier boot and a driver call that hasn't returned keep it. The results
+# --stopped is given here are what systemd 262 passes to ExecStopPost= for a
+# oneshot unit in each case. No hardware is touched: modprobe and sync are
+# fakes on PATH, and modprobe hangs until $tmp/go exists.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - start-stop: %s\n' "$1" >&2; exit 1; }
+tmp=$(mktemp -d); pid=
+trap 'touch "$tmp/go"; [[ -z $pid ]] || kill -KILL "$pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+export TEST_TMP=$tmp
+mkdir -p "$tmp/bin" "$tmp/fw" "$tmp/node" "$tmp/proc" "$tmp/sys/bus/platform/devices/19470000.display-controller"
+cat > "$tmp/bin/modprobe" <<'FAKE'
+#!/bin/bash
+trap '' TERM
+[[ " $* " == *" trusty_core "* || $1 == gs_decon ]] || exit 0
+touch "$TEST_TMP/in-modprobe"
+for ((i = 0; i < 300; i++)); do [[ -e $TEST_TMP/go ]] && exit 1; sleep 0.1; done
+exit 1
+FAKE
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sync"
+chmod +x "$tmp/bin/"*
+export PATH=$tmp/bin:$PATH OMAMOBILE_HUSKY_ROOT=$tmp OMAMOBILE_HUSKY_SPLASH_WAIT_MS=0
+export OMAMOBILE_AOC_NODE=$tmp/node OMAMOBILE_ASOUND_CARDS=$tmp/cards OMAMOBILE_TRUSTY_STATUS=$tmp/trusty OMAMOBILE_AOC_LOADED=$tmp/loaded
+touch "$tmp/fw/aoc.bin" "$tmp/cards"; echo okay > "$tmp/trusty"
+# the AoC start has no scratch root: run a copy with its paths in the temp dir
+sed "s|^state=.*|state=$tmp/var/lib/omamobile|; s|/usr/lib/firmware|$tmp/fw|g" bin/omamobile-husky-aoc-start > "$tmp/aoc"
+cp bin/omamobile-husky-display-start "$tmp/display"
+
+for n in aoc display; do
+  marker=$tmp/var/lib/omamobile/aoc-bringup-started
+  [[ $n == aoc ]] || marker=$tmp/var/lib/omamobile/husky-display-started
+  post() { SERVICE_RESULT=$1 EXIT_CODE=$2 EXIT_STATUS=$3 bash "$tmp/$n" --stopped 2>&1; }
+
+  # SIGTERM while a driver call runs: the script waits for it and says 143
+  rm -f "$tmp/go" "$tmp/in-modprobe"
+  bash "$tmp/$n" > "$tmp/out" 2>&1 & pid=$!
+  for ((i = 0; i < 100; i++)); do [[ -e $tmp/in-modprobe ]] && break; sleep 0.1; done
+  [[ -e $tmp/in-modprobe && -s $marker ]] || fail "$n: no marker before the driver call: $(cat "$tmp/out")"
+  kill -TERM "$pid"; sleep 0.5
+  kill -0 "$pid" 2>/dev/null || fail "$n: a stop ends the script before the driver call has returned"
+  touch "$tmp/go"; rc=0; wait "$pid" || rc=$?; pid=
+  [[ $rc == 143 ]] || fail "$n: a stopped start exits $rc, not 143: $(cat "$tmp/out")"
+  [[ -s $marker ]] || fail "$n: the script itself removed the marker, a timeout would too"
+
+  # kept: TimeoutStartSec, a call that never returned (SIGKILL after the stop's
+  # timeout), a SIGKILL, a start that had finished or found an old marker, no result
+  for r in "timeout exited 143" "timeout killed KILL" "signal killed KILL" "success exited 0" "exit-code exited 1" "  "; do
+    IFS=' ' read -r a b c <<< "$r"
+    out=$(post "$a" "$b" "$c") || fail "$n: --stopped after '$r' exits non-zero: $out"
+    [[ -s $marker && -z $out ]] || fail "$n: the marker is kept after '$r': $out"
+  done
+  # the next boot of those finds the marker and exits 0
+  out=$(bash "$tmp/$n" 2>&1) || fail "$n: a start with a marker exits 0"
+  [[ $out == *"never finished"* && -s $marker ]] || fail "$n: a kept marker holds the next start: $out"
+
+  out=$(post exit-code exited 143) || fail "$n: --stopped exits 0: $out"
+  [[ ! -e $marker && $out == *"not a hang"* ]] || fail "$n: a clean stop during the start removes the marker: $out"
+  out=$(post exit-code exited 143) || fail "$n: --stopped without a marker exits 0"
+  [[ -z $out ]] || fail "$n: --stopped without a marker says nothing: $out"
+
+  unit=vendor/systemd/system/omamobile-husky-$n.service
+  grep -qx "ExecStopPost=/usr/bin/omamobile-husky-$n-start --stopped" "$unit" || fail "$n: the unit runs --stopped"
+  ! grep -q '^SuccessExitStatus=' "$unit" || fail "$n: 143 has to stay a failure, --stopped tells the stop by it"
+done

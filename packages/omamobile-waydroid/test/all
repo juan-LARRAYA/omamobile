@@ -238,4 +238,192 @@ m = importlib.util.module_from_spec(spec); loader.exec_module(m)
 assert m.G610 == bytes.fromhex("000007a800000fff"), m.G610.hex()
 assert m.G710 == bytes.fromhex("000002a800000fff"), m.G710.hex()
 PY
+
+# firewall on|off against a fake ufw that keeps its rules in $UFW_RULES as
+# "ufw show added" prints them. Like ufw 0.36.2 it has one rule per match,
+# replaces its action, log setting and comment when it is added again, deletes
+# any comment when none is given, and knows "route delete", not "delete route".
+mkdir -p "$t/ufw"
+cat > "$t/ufw/ufw" <<'EOF'
+#!/bin/bash
+[[ $* == "show added" ]] && { echo "Added user rules (see 'ufw status' for running firewall):"; cat "$UFW_RULES"; exit; }
+[[ $1 == --force ]] && shift
+route= delete= comment= rule=()
+[[ $1 == route ]] && { route="route "; shift; }
+[[ $1 == delete ]] && { delete=1; shift; }
+[[ $1 == @(allow|deny|reject|limit) ]] || { echo "ERROR: Invalid syntax" >&2; exit 1; }
+while (($#)); do
+  if [[ $1 == comment ]]; then comment=" comment '$2'"; shift 2; else rule+=("$1"); shift; fi
+done
+r="ufw $route${rule[*]}"
+# The rule without what ufw doesn't match on
+key() { sed -E "s/ comment '.*//; s/ (deny|reject|limit) / allow /; s/ log(-all)?( |$)/\\2/" <<<"$1"; }
+[[ -z ${UFW_FAIL:-} || $r != *"$UFW_FAIL"* ]] || exit 1
+found=
+while IFS= read -r line; do
+  if [[ $(key "$line") != "$(key "$r")" ]]; then echo "$line"
+  elif [[ -z $delete ]]; then found=1; echo "$r$comment"
+  elif [[ ${line%% comment \'*} != "$r" || ( -n $comment && $line != "$r$comment" ) ]]; then echo "$line"
+  fi
+done < "$UFW_RULES" > "$UFW_RULES.new"
+[[ -n $delete || -n $found ]] || echo "$r$comment" >> "$UFW_RULES.new"
+mv "$UFW_RULES.new" "$UFW_RULES"
+EOF
+chmod +x "$t/ufw/ufw"
+sed -n '/^die() /p; /^fw_add() {$/,/^}$/p; /^cmd_firewall() {$/,/^}$/p' bin/omamobile-waydroid > "$t/firewall.sh"
+grep -q '^cmd_firewall() {$' "$t/firewall.sh" || fail "cmd_firewall() not found in bin/omamobile-waydroid"
+firewall() {
+  UFW_RULES=$t/rules PATH=$t/ufw:$PATH bash -euo pipefail -c 'need_root() { :; }; . "$1"; cmd_firewall "$2"' _ "$t/firewall.sh" "$1" > "$t/ufw.log" 2>&1
+}
+# rules_are NAME EXPECTED
+rules_are() {
+  [[ $(cat "$t/rules") == "$2" ]] || fail "firewall $1: the rules are
+$(cat "$t/rules")
+expected
+$2"
+}
+ours="ufw allow in on waydroid0 to any port 67 proto udp comment 'omamobile-waydroid DHCP'
+ufw allow in on waydroid0 to any port 53 comment 'omamobile-waydroid DNS'
+ufw route allow in on waydroid0 comment 'omamobile-waydroid out'"
+echo "ufw allow 22/tcp" > "$t/rules"
+firewall on || fail "firewall on: $(cat "$t/ufw.log")"
+rules_are on "ufw allow 22/tcp
+$ours"
+firewall on || fail "firewall on, second run: $(cat "$t/ufw.log")"
+rules_are "on twice" "ufw allow 22/tcp
+$ours"
+firewall off || fail "firewall off: $(cat "$t/ufw.log")"
+rules_are off "ufw allow 22/tcp"
+firewall off || fail "firewall off with no rules: $(cat "$t/ufw.log")"
+# The user's own rules stay, also when they are the same as ours
+users="ufw allow in on waydroid0 to any port 53
+ufw route allow in on waydroid0 comment 'mine'
+ufw route allow in on waydroid0 out on wlan0"
+echo "$users" > "$t/rules"
+firewall off || fail "firewall off with the user's rules: $(cat "$t/ufw.log")"
+rules_are "off with the user's rules" "$users"
+firewall on || fail "firewall on with the user's rules: $(cat "$t/ufw.log")"
+rules_are "on with the user's rules" "$users
+ufw allow in on waydroid0 to any port 67 proto udp comment 'omamobile-waydroid DHCP'"
+firewall off || fail "firewall off after on with the user's rules: $(cat "$t/ufw.log")"
+rules_are "on and off with the user's rules" "$users"
+# Also with another action or log setting, which ufw would replace with ours
+users="ufw limit in on waydroid0 to any port 67 proto udp
+ufw allow in on waydroid0 log to any port 53 comment 'mine'
+ufw route deny in on waydroid0 log-all"
+echo "$users" > "$t/rules"
+firewall on || fail "firewall on with the user's deny, limit and log rules: $(cat "$t/ufw.log")"
+rules_are "on with the user's deny, limit and log rules" "$users"
+firewall off || fail "firewall off with the user's deny, limit and log rules: $(cat "$t/ufw.log")"
+rules_are "off with the user's deny, limit and log rules" "$users"
+# A delete that ufw refuses is reported, after the other two were tried
+echo "$ours" > "$t/rules"
+if UFW_FAIL="port 67" firewall off; then fail "firewall off hides a failed delete"; fi
+rules_are "off, one delete failed" "${ours%%$'\n'*}"
+
+# Bounded host resolver preflight (--wait-resolver)
+grep -qx 'ExecStartPre=/usr/lib/omamobile-waydroid/omamobile-waydroid-check --wait-resolver' \
+  systemd/waydroid-container-omamobile.conf \
+  || fail "systemd drop-in does not run omamobile-waydroid-check --wait-resolver"
+printf '# empty resolver\n# nameserver 192.0.2.1\n' > "$t/empty-resolv.conf"
+printf 'nameserver 127.0.0.53\noptions edns0 trust-ad\n' > "$t/stub-resolv.conf"
+RESOLV_CONF=$t/empty-resolv.conf UPSTREAM_RESOLV_CONF=$t/missing-upstream RESOLV_WAIT_SECONDS=0 \
+  lib/omamobile-waydroid-check --wait-resolver >"$t/res.log" 2>&1 \
+  || fail "--wait-resolver blocks offline startup on empty resolver"
+grep -q 'WARN  no upstream nameserver after 0s' "$t/res.log" \
+  || fail "--wait-resolver did not log offline warning: $(cat "$t/res.log")"
+# A systemd-resolved 127.0.0.53 stub alone without upstreams must NOT pass early
+RESOLV_CONF=$t/stub-resolv.conf UPSTREAM_RESOLV_CONF=$t/empty-resolv.conf RESOLV_WAIT_SECONDS=0 \
+  lib/omamobile-waydroid-check --wait-resolver >"$t/res.log" 2>&1 \
+  || fail "--wait-resolver failed on offline stub"
+grep -q 'WARN  no upstream nameserver after 0s' "$t/res.log" \
+  || fail "--wait-resolver treated 127.0.0.53 stub as upstream DNS: $(cat "$t/res.log")"
+printf 'nameserver 192.0.2.53\n' > "$t/good-resolv.conf"
+RESOLV_CONF=$t/stub-resolv.conf UPSTREAM_RESOLV_CONF=$t/good-resolv.conf RESOLV_WAIT_SECONDS=0 \
+  lib/omamobile-waydroid-check --wait-resolver >"$t/res.log" \
+  || fail "--wait-resolver rejects resolved upstream nameserver"
+grep -q '^ok    resolved has an upstream nameserver:' "$t/res.log" \
+  || fail "--wait-resolver did not log resolved upstream: $(cat "$t/res.log")"
+RESOLV_CONF=$t/good-resolv.conf UPSTREAM_RESOLV_CONF="" RESOLV_WAIT_SECONDS=0 \
+  lib/omamobile-waydroid-check --wait-resolver >"$t/res.log" \
+  || fail "--wait-resolver rejects direct non-loopback nameserver"
+grep -q '^ok    resolver has a nameserver:' "$t/res.log" \
+  || fail "--wait-resolver did not log ok: $(cat "$t/res.log")"
+cp "$t/empty-resolv.conf" "$t/delayed-upstream.conf"
+(sleep 0.6; printf 'nameserver 192.0.2.53\n' >> "$t/delayed-upstream.conf") &
+delay_pid=$!
+RESOLV_CONF=$t/stub-resolv.conf UPSTREAM_RESOLV_CONF=$t/delayed-upstream.conf RESOLV_WAIT_SECONDS=3 \
+  lib/omamobile-waydroid-check --wait-resolver >"$t/res.log" \
+  || { wait "$delay_pid" 2>/dev/null || true; fail "--wait-resolver did not detect delayed upstream nameserver"; }
+wait "$delay_pid"
+cat > "$t/fake-resolvectl" <<'EOF'
+#!/bin/sh
+echo "Global:"
+echo "Link 2 (wlan0): 192.0.2.53"
+EOF
+chmod +x "$t/fake-resolvectl"
+RESOLV_CONF=$t/stub-resolv.conf UPSTREAM_RESOLV_CONF=$t/empty-resolv.conf RESOLVECTL_BIN=$t/fake-resolvectl RESOLV_WAIT_SECONDS=0 \
+  lib/omamobile-waydroid-check --wait-resolver >"$t/res.log" \
+  || fail "--wait-resolver did not accept resolvectl upstream"
+grep -q '^ok    resolvectl reports an upstream nameserver' "$t/res.log" \
+  || fail "--wait-resolver did not log resolvectl ok: $(cat "$t/res.log")"
+cat > "$t/fake-resolvectl-empty" <<'EOF'
+#!/bin/sh
+echo "Global:"
+echo "Link 2 (wlan0):"
+EOF
+cat > "$t/fake-resolvectl-fail" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+printf 'nameserver 1.1.1.1#cloudflare-dns.com\nnameserver 9.9.9.9#dns.quad9.net\n' > "$t/fallback-resolv.conf"
+cat > "$t/fake-nm-online-ok" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" > "${NM_ONLINE_ARGS_LOG:?}"
+for a in "$@"; do
+  if [ "$a" = "-s" ]; then
+    exit 99
+  fi
+done
+exit 0
+EOF
+cat > "$t/fake-nm-online-off" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod +x "$t/fake-resolvectl-empty" "$t/fake-resolvectl-fail" "$t/fake-nm-online-ok" "$t/fake-nm-online-off"
+# Compiled-in FallbackDNS in /run/systemd/resolve/resolv.conf must NOT trigger early ok when resolvectl dns is empty
+RESOLV_CONF=$t/stub-resolv.conf UPSTREAM_RESOLV_CONF=$t/fallback-resolv.conf RESOLVECTL_BIN=$t/fake-resolvectl-empty NM_ONLINE_BIN=$t/fake-nm-online-off RESOLV_WAIT_SECONDS=0 \
+  lib/omamobile-waydroid-check --wait-resolver >"$t/res.log" 2>&1 \
+  || fail "--wait-resolver failed on FallbackDNS-only empty resolvectl state"
+grep -q 'WARN  no upstream nameserver after 0s' "$t/res.log" \
+  || fail "--wait-resolver treated FallbackDNS as configured DNS when resolvectl dns is empty: $(cat "$t/res.log")"
+# If resolvectl fails (e.g. systemd-resolved down), UPSTREAM_RESOLV_CONF fallback still works
+RESOLV_CONF=$t/stub-resolv.conf UPSTREAM_RESOLV_CONF=$t/good-resolv.conf RESOLVECTL_BIN=$t/fake-resolvectl-fail RESOLV_WAIT_SECONDS=0 \
+  lib/omamobile-waydroid-check --wait-resolver >"$t/res.log" \
+  || fail "--wait-resolver failed when resolvectl failed with valid upstream resolv.conf"
+grep -q '^ok    resolved has an upstream nameserver:' "$t/res.log" \
+  || fail "--wait-resolver did not fall back to UPSTREAM_RESOLV_CONF on resolvectl failure: $(cat "$t/res.log")"
+NM_ONLINE_ARGS_LOG=$t/nm-online.args \
+  RESOLV_CONF=$t/stub-resolv.conf UPSTREAM_RESOLV_CONF=$t/empty-resolv.conf NM_ONLINE_BIN=$t/fake-nm-online-ok RESOLV_WAIT_SECONDS=0 \
+  lib/omamobile-waydroid-check --wait-resolver >"$t/res.log" \
+  || fail "--wait-resolver did not accept nm-online fallback"
+grep -q '^ok    NetworkManager reports online' "$t/res.log" \
+  || fail "--wait-resolver did not log nm-online ok: $(cat "$t/res.log")"
+[[ "$(cat "$t/nm-online.args")" == "-q -t 0" ]] \
+  || fail "nm-online invoked with unexpected args (expected '-q -t 0' without -s): $(cat "$t/nm-online.args")"
+RESOLV_CONF=$t/stub-resolv.conf UPSTREAM_RESOLV_CONF=$t/empty-resolv.conf NM_ONLINE_BIN=$t/fake-nm-online-off RESOLV_WAIT_SECONDS=0 \
+  lib/omamobile-waydroid-check --wait-resolver >"$t/res.log" 2>&1 \
+  || fail "--wait-resolver did not exit 0 when offline with nm-online=1"
+grep -q 'WARN  no upstream nameserver after 0s' "$t/res.log" \
+  || fail "--wait-resolver did not warn on offline nm-online timeout: $(cat "$t/res.log")"
+for bad_wait in abc 61; do
+  rc=0
+  RESOLV_CONF=$t/good-resolv.conf RESOLV_WAIT_SECONDS=$bad_wait lib/omamobile-waydroid-check --wait-resolver >"$t/res.log" 2>&1 || rc=$?
+  [[ $rc == 2 ]] || fail "--wait-resolver wait=$bad_wait returned $rc, expected 2"
+done
+if lib/omamobile-waydroid-check --unknown-flag >"$t/res.log" 2>&1; then
+  fail "omamobile-waydroid-check accepts unknown flag"
+fi
+
 echo "omamobile-waydroid: all tests passed"

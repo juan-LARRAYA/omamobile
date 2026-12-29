@@ -2,7 +2,7 @@
 # Pixel 7a camera settings
 
 These are reference profiles for the local GS201 camera stack in
-[the hardware report](https://github.com/derekross/omamobile/issues/36#issuecomment-7670657830).
+[the hardware report](https://github.com/omamobile/omamobile/issues/36#issuecomment-7670657830).
 No package installs them. Use them only with matching camera nodes, drivers
 and power sequencing. They do not enable cameras on a stock installation.
 

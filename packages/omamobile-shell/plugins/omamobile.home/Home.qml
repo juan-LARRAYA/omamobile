@@ -311,6 +311,11 @@ Item {
     var next = Object.assign({}, guardLoading); next[widgetId] = hash
     guardLoading = next; guardWrite()
   }
+  // The user wants a widget that was held back to run again.
+  function guardRetry(widgetId) {
+    var next = Object.assign({}, guardCrashed); delete next[widgetId]
+    guardCrashed = next; guardWrite()
+  }
   // `ran`: the widget has now run cleanly, so an older crash of it is forgotten.
   function guardEnd(widgetId, ran) {
     var crashed = ran && (widgetId in guardCrashed)
@@ -483,7 +488,7 @@ Item {
   readonly property var viewLayout: landscape
     ? HomeModel.transposeLayout(layout, userCatalog, { portrait: [owlShortSide, owlPortraitPagerHeight], landscape: [owlPageWidth, owlPagerHeight] })
     : layout
-  onLandscapeChanged: if (landscape && editing) setEditing(false)
+  onLandscapeChanged: if (landscape && editing) leaveEditing()
 
   // What each OWL widget compiles to, its sizes and what it may do.
   readonly property var owlInfo: {
@@ -558,6 +563,7 @@ Item {
     const spec = HomeModel.widgetSpec(type, null)
     if (spec) info.name = spec.name
     info.text = text
+    info.hash = String(Qt.md5(text))
     owlBuiltinCache[type] = info
     return info
   }
@@ -586,10 +592,12 @@ Item {
     if (HomeModel.isOwlType(widgetId)) {
       const bi = owlBuiltinInfo(widgetId)
       const ba = owlApprovals[widgetId] || null
-      const record = { id: widgetId, status: bi.text ? "ok" : "error", errors: bi.text ? [] : [bi.error], hash: "builtin",
+      const record = { id: widgetId, status: bi.text ? "ok" : "error", errors: bi.text ? [] : [bi.error], hash: bi.hash,
                        kind: "owl", owl: { text: bi.text } }
       // Built-ins are always on: they are the home screen's own widgets.
-      const bc = OwlCatalog.cardState(true, true, record, bi, ba, guardCrashed[widgetId] === "builtin" ? "builtin" : "")
+      const bc = OwlCatalog.cardState(true, true, record, bi, ba, guardCrashed[widgetId])
+      // Nothing of the user's to edit, so a tap runs it again.
+      if (bc.crashed) bc.message = "This widget was starting when the shell stopped, so it's off."
       bc.record = record
       bc.info = bi
       bc.approval = ba
@@ -1001,6 +1009,13 @@ Item {
     if (!editing) { sheet = ""; settingsId = "" }
   }
 
+  // Edit mode ended from outside (Home, a turn of the phone, the host): a
+  // widget's settings with unsaved edits stay open.
+  function leaveEditing() {
+    if (homeSheets.settingsUnsaved) editing = false
+    else setEditing(false)
+  }
+
   function requestEdit() {
     if (!longPressAllowed()) return "busy"
     if (landscape) { flash("Turn the phone upright to edit"); return "landscape" }
@@ -1127,12 +1142,17 @@ Item {
     })
   }
 
-  function close() { setEditing(false) }
+  function close() { leaveEditing() }
 
   // `shell call omamobile.home <method> <arg>`:
-  function goHome() { setEditing(false); goToPage(layout.home, true); return String(layout.home) }
+  function goHome() {
+    leaveEditing()
+    if (homeSheets.settingsUnsaved) homeSheets.askDiscard()
+    goToPage(layout.home, true)
+    return String(layout.home)
+  }
   function page(n) { goToPage(Number(n), true); return String(currentPage) }
-  function edit(on) { return String(on) === "off" || String(on) === "false" ? (setEditing(false), "done") : requestEdit() }
+  function edit(on) { return String(on) === "off" || String(on) === "false" ? (leaveEditing(), "done") : requestEdit() }
   function addApp(appId) { return addAppHere(String(appId || "")) }
   function addWidget(type) {
     var t = String(type)

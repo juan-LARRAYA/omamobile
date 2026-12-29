@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: MIT
+ACTION=="add|change|bind", SUBSYSTEM=="platform", KERNEL=="34f00000.gpu", ATTR{power/autosuspend_delay_ms}="1000"

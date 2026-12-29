@@ -940,6 +940,7 @@ fresh
 if guided "\n"; then fail "the warning must be accepted"; fi
 says "The phone is erased" && says "replaces Android" && says "Emergency calls (911, 112) don't work on" && says "Keep another phone for emergencies" && says "You can go back" && says "https://omamobile.org/devices/testdev" ||
   fail "the warning names the wipe, the new system, emergency calls and the way back"
+says "What you keep on it is not encrypted yet" && says "The lock screen doesn't protect a lost or stolen phone" || fail "the warning says the data isn't encrypted"
 [[ -z $(record warning) && -z $(writes) ]] || fail "a warning that wasn't accepted is not recorded, and nothing is written"
 if guided "no\n"; then fail "'no' is not acceptance"; fi
 guided "$ALL" || fail "the install goes on once the warning is accepted"
@@ -1194,7 +1195,7 @@ no_update_advice() {  # WHAT NEWEST|"": never told to update, and why
     says "Updating Android would not help: this is the newest build in the list" && says "update cannot be undone." || fail "$1: says that updating Android would not help"
   fi
   ! says "System update" && ! says "so update Android" && ! says "The newest build in the list has been tested" || fail "$1: not told to update Android"
-  says "Wait until a release of Omamobile has been tested with" && says "https://github.com/derekross/omamobile/issues" || fail "$1: to wait, or to ask in an issue"
+  says "Wait until a release of Omamobile has been tested with" && says "https://github.com/omamobile/omamobile/issues" || fail "$1: to wait, or to ask in an issue"
   says "Running this again will stop here again until then." && ! says "To go on from here, run:" || fail "$1: a rerun stops again"
 }
 for tested in true false; do

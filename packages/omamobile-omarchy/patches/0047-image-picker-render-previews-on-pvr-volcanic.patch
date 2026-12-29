@@ -1,0 +1,72 @@
+# Image picker: render preview cards cleanly under PowerVR Volcanic Zink
+# (`OMAMOBILE_IMAGE_PICKER_SIMPLE_PREVIEW=1` / `LAGUNA_RENDER_MODE=pvr-volcanic`).
+# Shape.CurveRenderer + MultiEffect emit fragment screen-space derivatives
+# (`fdsx`) not yet encoded by the Volcanic PCO backend, and Qt Quick OpenGL's
+# clip node hides the preview Image when softwareBackend clipping is reused on
+# Zink. Keep softwareBackend unchanged on Qt's software renderer while switching
+# opt-in simplePreview to unclipped, Rectangle-framed hardware previews.
+
+diff --git i/shell/plugins/image-picker/ImagePicker.qml w/shell/plugins/image-picker/ImagePicker.qml
+index 1027776..2641181 100644
+--- i/shell/plugins/image-picker/ImagePicker.qml
++++ w/shell/plugins/image-picker/ImagePicker.qml
+@@ -61,8 +61,9 @@ Item {
+   property int sliceWidth: 108
+   property int sliceHeight: Math.round(432 * expandedWidth / 768)
+   readonly property bool softwareBackend: GraphicsInfo.api === GraphicsInfo.Software || Quickshell.env("QT_QUICK_BACKEND") === "software"
++  readonly property bool simplePreview: softwareBackend || Quickshell.env("OMAMOBILE_IMAGE_PICKER_SIMPLE_PREVIEW") === "1" || Quickshell.env("LAGUNA_RENDER_MODE") === "pvr-volcanic"
+   property int sliceSpacing: -30
+-  property int skewOffset: softwareBackend ? 0 : 28
++  property int skewOffset: simplePreview ? 0 : 28
+   property int bottomChromeHeight: showLabels ? (filterable ? 104 : 74) : (filterable ? 60 : 30)
+   // Render only what fits on this display, plus one prefetch slice per side.
+   readonly property int previewRadius: Math.max(1, Math.min(16, Math.ceil((panel.width - expandedWidth) / (2 * (sliceWidth + sliceSpacing))) + 1))
+@@ -789,7 +790,7 @@ Item {
+                 id: maskShape
+                 anchors.fill: parent
+                 visible: false
+-                layer.enabled: !root.softwareBackend
++                layer.enabled: !root.simplePreview
+ 
+                 Shape {
+                   anchors.fill: parent
+@@ -820,9 +821,9 @@ Item {
+               Item {
+                 anchors.fill: parent
+                 clip: root.softwareBackend
+-                layer.enabled: !root.softwareBackend
+-                layer.smooth: !root.softwareBackend
+-                layer.effect: root.softwareBackend ? null : maskEffect
++                layer.enabled: !root.simplePreview
++                layer.smooth: !root.simplePreview
++                layer.effect: root.simplePreview ? null : maskEffect
+ 
+                 Rectangle { anchors.fill: parent; color: root.dimColor }
+ 
+@@ -838,7 +839,7 @@ Item {
+                   source: previewHold.held && (item.selected || root.neighborImagesEnabled) && item.thumbnailPath ? Util.fileUrl(item.thumbnailPath) : ""
+                   sourceSize.width: Math.ceil(root.expandedWidth * Screen.devicePixelRatio)
+                   sourceSize.height: Math.ceil(root.expandedHeight * Screen.devicePixelRatio)
+-                  fillMode: Image.PreserveAspectCrop
++                  fillMode: (!root.softwareBackend && root.simplePreview) ? Image.Stretch : Image.PreserveAspectCrop
+                   asynchronous: true
+                   cache: false
+                   smooth: true
+@@ -854,7 +855,7 @@ Item {
+ 
+               Shape {
+                 anchors.fill: parent
+-                visible: !root.softwareBackend
++                visible: !root.simplePreview
+                 antialiasing: true
+                 preferredRendererType: Shape.CurveRenderer
+                 ShapePath {
+@@ -871,7 +872,7 @@ Item {
+ 
+               Rectangle {
+                 anchors.fill: parent
+-                visible: root.softwareBackend
++                visible: root.simplePreview
+                 color: "transparent"
+                 border.color: item.selected ? root.selectedBorder : root.unselectedBorder
+                 border.width: item.selected ? 3 : 1

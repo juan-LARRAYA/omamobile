@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Display and touch overlay for Google Pixel 10 Pro XL (mustang).
+ *
+ * Enables VeriSilicon DC9x00 display subsystem nodes and the Synaptics TCM
+ * touch panel SPI/regulator buses.
+ */
+
+/dts-v1/;
+/plugin/;
+
+&i2c14 {
+	status = "okay";
+};
+
+&spi20 {
+	status = "okay";
+};
+
+&dpu_level_gia {
+	status = "okay";
+};
+
+&sswrp_dpu {
+	status = "okay";
+};
+
+&dw_mipi_g301_cdphy0 {
+	status = "okay";
+};
+
+&dsi2h0 {
+	status = "okay";
+};
+
+&dpu {
+	status = "okay";
+};

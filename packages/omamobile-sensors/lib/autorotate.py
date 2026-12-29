@@ -13,8 +13,9 @@ accelerometer is released and the screen stays as it is; removing the file
 applies the current orientation again (the quick-settings tile can toggle
 it).
 
-The lock screen stays portrait: while the shell is locked (omarchy-shell
-lock isLocked) the screen is held at transform 0 and the phone's orientation
+The lock screen stays portrait: while the shell is locked (Hyprland's
+`j/locked` request socket, falling back to `omarchy-shell lock isLocked`)
+the screen is held at transform 0 and the phone's orientation
 is remembered; it is applied when the shell unlocks. Locking in landscape
 turns the screen back to portrait for the same reason. The shell's lock
 state is polled once a second only while the screen is not in plain
@@ -38,6 +39,8 @@ import gi
 gi.require_version('Gio', '2.0')
 gi.require_version('GLibUnix', '2.0')
 from gi.repository import Gio, GLib, GLibUnix  # noqa: E402
+
+import lock_watch
 
 NAME = 'net.hadess.SensorProxy'
 PATH = '/net/hadess/SensorProxy'
@@ -69,10 +72,25 @@ def event_socket_path():
     return os.path.join(runtime, 'hypr', instance, '.socket2.sock') if runtime and instance else None
 
 
+def request_socket_path():
+    """Hyprland's request socket, or None outside a session."""
+    runtime = os.environ.get('XDG_RUNTIME_DIR')
+    instance = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE')
+    return os.path.join(runtime, 'hypr', instance, '.socket.sock') if runtime and instance else None
+
+
 def shell_locked(dry_run=False):
     """True while Omarchy's lock screen is up (the test sets OMAMOBILE_TEST_LOCKED)."""
     if dry_run:
         return os.environ.get('OMAMOBILE_TEST_LOCKED') == '1'
+    path = request_socket_path()
+    if path is not None:
+        try:
+            locked = lock_watch.ask(path)
+            if locked is not None:
+                return locked
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     try:
         r = subprocess.run(['omarchy-shell', 'lock', 'isLocked'], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):

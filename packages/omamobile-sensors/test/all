@@ -227,6 +227,57 @@ pass "hyprctl timeout and OSError"
 PYTHONPATH=lib python3 -B test/autorotate_reload.py || fail "autorotate after a config reload"
 pass "autorotate applies the rotation again after a Hyprland config reload"
 
+# shell_locked: asks Hyprland's request socket directly, falling back to omarchy-shell
+PYTHONPATH=lib python3 - "$tmp" <<'PY' || fail "autorotate lock check via Hyprland socket"
+import os, subprocess, sys, time
+import autorotate as a, lock_watch as lw
+base = os.path.join(sys.argv[1], 'rot-lock')
+ans = os.path.join(base, 'answer')
+os.makedirs(base)
+with open(ans, 'w') as f:
+    f.write('{"locked": false}')
+p = subprocess.Popen([sys.executable, 'test/compositor.py', base, 'inst', ans])
+try:
+    os.environ['XDG_RUNTIME_DIR'] = os.path.join(base, '1000')
+    os.environ['HYPRLAND_INSTANCE_SIGNATURE'] = 'inst'
+    path = a.request_socket_path()
+    while True:
+        try:
+            if lw.ask(path) is not None:
+                break
+        except (OSError, ValueError):
+            break
+        time.sleep(0.02)
+    # Fail loudly if subprocess fallback is called while socket answers
+    def no_fallback(*args, **kw):
+        raise AssertionError(f'unexpected fallback: {args}')
+    orig_run = subprocess.run
+    subprocess.run = no_fallback
+    assert a.shell_locked() is False
+    with open(ans, 'w') as f:
+        f.write('{"locked": true}')
+    assert a.shell_locked() is True
+    # Invalid JSON falls back to omarchy-shell
+    with open(ans, 'w') as f:
+        f.write('unknown request')
+    called = []
+    def fake_run(cmd, **kw):
+        called.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, 'true\n', '')
+    subprocess.run = fake_run
+    assert a.shell_locked() is True
+    assert called == [['omarchy-shell', 'lock', 'isLocked']], called
+    # Missing socket also falls back
+    os.environ.pop('HYPRLAND_INSTANCE_SIGNATURE')
+    assert a.shell_locked() is True
+    assert len(called) == 2
+    subprocess.run = orig_run
+finally:
+    p.terminate()
+    p.wait()
+PY
+pass "autorotate checks Hyprland request socket before falling back to omarchy-shell"
+
 # D-Bus round trip on a private session bus: test backend -> autorotate (dry run)
 if command -v dbus-run-session >/dev/null; then
   # A private state directory: the user's own rotation lock must not apply

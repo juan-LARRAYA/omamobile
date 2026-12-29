@@ -67,9 +67,10 @@ locked() {
 # itself whether its "volume keys take photos" setting is on.
 camera_in_front() {
   command -v omacam >/dev/null || return 1
-  [[ $(hyprctl activewindow -j 2>/dev/null | python3 -c 'import json,sys
-try: print(json.load(sys.stdin).get("class", ""))
-except Exception: print("")') == omacam ]] && ! locked
+  local win
+  win=$(hyprctl activewindow -j 2>/dev/null) || return 1
+  [[ $win == *'"omacam"'* ]] || return 1
+  jq -e '.class? == "omacam"' >/dev/null 2>&1 <<<"$win" && ! locked
 }
 
 # Power + Volume Up push-to-talk (docs/VOICE-PLAN.md): only when the user

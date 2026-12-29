@@ -65,6 +65,28 @@ reset; keys volume-up; keys volume-up; keys volume-up
 
 echo true >"$t/locked"
 reset; keys volume-up; [[ $(cat "$log") == "volume raise" ]] || fail "a locked phone changes the volume, never takes a photo"
+# Fast path for non-camera windows: neither python3 nor jq is spawned.
+mkdir -p "$t/no-parser"
+for p in python3 jq; do
+  printf '#!/bin/bash\necho "unexpected %s" >>"%s"\nexit 1\n' "$p" "$log" >"$t/no-parser/$p"
+done
+chmod +x "$t/no-parser"/*
+echo foot >"$t/class"; echo false >"$t/locked"
+reset; PATH="$t/no-parser:$PATH" keys volume-up
+[[ $(cat "$log") == "volume raise" ]] || fail "non-camera window skips python3 and jq"
+# A match in another JSON field ("title": "omacam") is still rejected by jq,
+# and empty/non-object/invalid JSON falls back to volume.
+cp "$t/bin/hyprctl" "$t/hyprctl.class"
+cat >"$t/bin/hyprctl" <<STUB
+#!/bin/bash
+cat "$t/payload"
+STUB
+chmod +x "$t/bin/hyprctl"
+for payload in '{"class":"foot","title":"omacam"}' '{}' '[]' 'null' 'not-json' ''; do
+  printf '%s\n' "$payload" >"$t/payload"
+  reset; keys volume-up; [[ $(cat "$log") == "volume raise" ]] || fail "non-omacam payload ($payload) raises volume"
+done
+mv "$t/hyprctl.class" "$t/bin/hyprctl"
 echo "ok - volume keys: camera shutter in front, volume otherwise"
 
 # The power key's short press, by lock state and screen state. hyprctl answers
@@ -355,8 +377,8 @@ release
 grep -cE "omarchy-system-lock|omarchy-brightness-display" "$log" >/dev/null && fail "the chord's power release locks nothing"
 
 # Volume up first, then power: the same chord. The Camera app isn't installed
-# for this one: hyprctl answers foot, so it changes nothing, but its python3
-# check alone can outlast the 500 ms window under qemu-user (arm64 builds).
+# for this one: hyprctl answers foot, so it changes nothing, and skipping the
+# extra hyprctl fork keeps the pair inside the 500 ms window under qemu-user.
 mv "$t/bin/omacam" "$t/omacam"
 reset; keys volume-up; keys power-down; sleep 0.3
 mv "$t/omacam" "$t/bin/omacam"

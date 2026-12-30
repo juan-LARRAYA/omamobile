@@ -34,6 +34,8 @@ Item {
       // towards the next one's.
       wait(600)
       Quickshell.executed = []
+      IpcRegistry.runs = false
+      IpcRegistry.calls = []
     }
 
     function calls(fragment) {
@@ -287,6 +289,21 @@ Item {
       tap(strip, strip.width / 2, strip.height / 2)
       compare(JSON.stringify(Quickshell.executed[0]),
               JSON.stringify(["qs", "ipc", "-p", "/stub/shell", "call", "shell", "call", "omamobile.keyboard", "toggleKeyboard", ""]))
+    }
+
+    // With Omarchy's IpcRegistry the gestures reach the plugins in-process:
+    // the same calls, and no qs ipc client.
+    function test_gestures_reach_the_plugins_without_a_process() {
+      IpcRegistry.runs = true
+      var strip = find(harness, "pillStrip")
+      swipeUp(strip, strip.width / 2, strip.height / 2)
+      compare(calls("hl.dsp.focus"), 1, JSON.stringify(Quickshell.executed))
+      wait(600)
+      tap(strip, strip.width / 2, strip.height / 2)
+      tap(strip, strip.width / 2, strip.height / 2)
+      compare(JSON.stringify(IpcRegistry.calls),
+              JSON.stringify([["shell", "call", "omamobile.home", "goHome", ""], ["shell", "call", "omamobile.keyboard", "toggleKeyboard", ""]]))
+      compare(calls("qs ipc"), 0, JSON.stringify(Quickshell.executed))
     }
 
     function test_swipe_on_the_pill_still_goes_home() {

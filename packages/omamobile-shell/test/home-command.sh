@@ -43,8 +43,10 @@ out=$(home) || fail "going home succeeds"
 # switcher, so the three ways home can't drift apart.
 for qml in plugins/omamobile.launcher/Launcher.qml plugins/omamobile.switcher/Switcher.qml; do
   grep -cF '"hl.dsp.focus({ workspace = \"empty\" })"' "$here/$qml" >/dev/null || fail "$qml goes to the same empty workspace"
-  grep -cF '"call", "shell", "call", "omamobile.home", "goHome", ""' "$here/$qml" >/dev/null || fail "$qml calls the same goHome"
 done
+grep -cF '"call", "shell", "call", "omamobile.home", "goHome", ""' "$here/plugins/omamobile.switcher/Switcher.qml" >/dev/null || fail "the switcher calls the same goHome"
+# The pill's goes through pluginCall (test/pill-touch.qml has the exact call).
+grep -cF 'pluginCall("omamobile.home", "goHome")' "$here/plugins/omamobile.launcher/Launcher.qml" >/dev/null || fail "the pill calls the same goHome"
 
 # The home page is best effort: a shell that doesn't answer isn't a failure.
 : >"$log"; touch "$t/shell-fails"

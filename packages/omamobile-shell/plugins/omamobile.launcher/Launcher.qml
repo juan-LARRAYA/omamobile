@@ -518,7 +518,7 @@ Item {
   // app, as on Android: the strip is just the pill. A double tap shows or
   // hides the keyboard (the keyboard's own action row has Hide and Mic), and
   // a hold opens the voice bar.
-  // Both go through omamobile.keyboard's IPC (keyboardCall). The floating
+  // Both go through omamobile.keyboard's calls (keyboardCall). The floating
   // hide button that plugin drew above the keyboard covered a terminal's
   // input line, and Send and Next before that.
   property bool oskOpen: false
@@ -588,16 +588,27 @@ Item {
   function goHome() {
     // As the switcher's Home: an empty workspace, then the home page.
     Quickshell.execDetached(["hyprctl", "dispatch", "hl.dsp.focus({ workspace = \"empty\" })"])
-    Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call", "omamobile.home", "goHome", ""])
+    pluginCall("omamobile.home", "goHome")
+  }
+
+  // `shell call <plugin> <method> ''`, in-process: a plugin only calls into
+  // its own panels, but Omarchy 4.5's IpcRegistry answers here what its
+  // socket answers omarchy-shell. Through a qs ipc client the call landed
+  // 110 ms after it was made on a Redmi Note 11 (median of 21, 2026-12-30);
+  // that stays as the fallback for an Omarchy without the registry, or a
+  // call the registry didn't run.
+  function pluginCall(plugin, method) {
+    var registry = Commons.IpcRegistry
+    if (registry && typeof registry.call === "function" && registry.call("shell", "call", [plugin, method, ""]).ran) return
+    Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call", plugin, method, ""])
   }
 
   // The on-screen keyboard's calls are omamobile.keyboard's (squeekboard's
-  // sm.puri.OSK0 SetVisible): through IPC, as goHome reaches the home
-  // screen, since a plugin only calls into its own panels. method:
-  // hideKeyboard, showKeyboard or toggleKeyboard.
+  // sm.puri.OSK0 SetVisible). method: hideKeyboard, showKeyboard or
+  // toggleKeyboard.
   function keyboardCall(method) {
     console.log("omamobile-home-indicator: keyboard", method)
-    Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call", "omamobile.keyboard", method, ""])
+    pluginCall("omamobile.keyboard", method)
   }
 
   // Voice input (omamobile.voice): a hold on the pill opens the voice bar.

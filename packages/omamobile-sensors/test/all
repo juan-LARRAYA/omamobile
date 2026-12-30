@@ -267,14 +267,21 @@ try:
     subprocess.run = fake_run
     assert a.shell_locked() is True
     assert called == [['omarchy-shell', 'lock', 'isLocked']], called
-    # Missing socket also falls back
-    os.environ.pop('HYPRLAND_INSTANCE_SIGNATURE')
+    # Missing env also falls back
+    sig = os.environ.pop('HYPRLAND_INSTANCE_SIGNATURE')
     assert a.shell_locked() is True
     assert len(called) == 2
-    subprocess.run = orig_run
-finally:
+    # Stale socket with env present also falls back
+    os.environ['HYPRLAND_INSTANCE_SIGNATURE'] = sig
     p.terminate()
     p.wait()
+    assert a.shell_locked() is True
+    assert len(called) == 3
+    subprocess.run = orig_run
+finally:
+    if p.poll() is None:
+        p.terminate()
+        p.wait()
 PY
 pass "autorotate checks Hyprland request socket before falling back to omarchy-shell"
 

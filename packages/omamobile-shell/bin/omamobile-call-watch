@@ -22,8 +22,8 @@ While a call rings or runs it also holds a logind sleep inhibitor (block
 mode), so the phone doesn't sleep under the call: logind refuses suspend,
 and omamobile-sleepd doesn't ask (device/cheetah/SUSPEND-PLAN.md 6.1).
 
---observe only reports: no wake, no name, no inhibitor. The status bar's
-call chip runs it that way beside the call card's own copy.
+--observe only reports: no wake, no name, no inhibitor (for debugging beside
+the call card's copy; the status bar's chip gets its calls from the card).
 
 Numbers and names travel to the plugin on stdout only; nothing is logged.
 It exits when stdout closes.

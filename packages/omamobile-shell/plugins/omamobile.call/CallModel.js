@@ -52,6 +52,14 @@ function parseLine(line) {
   return s
 }
 
+// What the status bar's call chip needs of the live calls: no number, no
+// name (this goes through a command line). "" with no live call.
+function barLine(state) {
+  if (!state || !state.agent) return ""
+  var live = state.calls.filter(isLive).map(function(c) { return { state: c.state, answeredMs: c.answeredMs } })
+  return live.length ? JSON.stringify({ agent: true, calls: live }) : ""
+}
+
 function isRinging(call) { return !!call && RINGING.indexOf(call.state) !== -1 }
 function isLive(call) { return !!call && LIVE.indexOf(call.state) !== -1 }
 
@@ -196,7 +204,7 @@ function swipeResult(fraction, threshold) {
 if (typeof module !== "undefined") {
   module.exports = {
     PHONE_NAME: PHONE_NAME, PHONE_PATH: PHONE_PATH, MESSAGES_NAME: MESSAGES_NAME,
-    emptyState: emptyState, parseLine: parseLine, isRinging: isRinging, isLive: isLive,
+    emptyState: emptyState, parseLine: parseLine, barLine: barLine, isRinging: isRinging, isLive: isLive,
     ringing: ringing, current: current, mode: mode, title: title, subtitle: subtitle,
     formatNumber: formatNumber, initials: initials, stateLabel: stateLabel, duration: duration,
     answerArgv: answerArgv, declineArgv: declineArgv, hangupArgv: hangupArgv, muteArgv: muteArgv,

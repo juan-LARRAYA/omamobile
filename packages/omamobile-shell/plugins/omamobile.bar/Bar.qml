@@ -191,21 +191,20 @@ Item {
   onShowCellChanged: { if (!showCell) cellRestart.stop(); cellWatch.running = showCell }
   Component.onCompleted: cellWatch.running = showCell
 
-  // A call in progress: a chip with its time beside the clock. omatel's
-  // agent through bin/omamobile-call-watch --observe (the call card runs
-  // the waking, name-holding copy).
+  // A call in progress: a chip with its time beside the clock. The call
+  // card (omamobile.call) already follows omatel's agent and hands its live
+  // calls over by IPC (callState below), so the bar needs no watcher.
   property string callLine: ""
   property double nowMs: Date.now()
   readonly property string callChip: StatusModel.callChip(callLine, nowMs) || ""
 
+  // Asked for once here: the card may have loaded first, or outlived the
+  // last bar.
   Process {
-    id: callWatch
-    command: ["omamobile-call-watch", "--observe"]
+    command: ["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call", "omamobile.call", "syncBar", ""]
     running: true
-    stdout: SplitParser { onRead: function(line) { root.callLine = String(line) } }
-    onExited: { root.callLine = ""; callRestart.restart() }
   }
-  Timer { id: callRestart; interval: 5000; onTriggered: callWatch.running = true }
+
   Timer {
     interval: 1000
     repeat: true
@@ -381,6 +380,14 @@ Item {
 
     function unread(): string {
       return String(root.unread)
+    }
+
+    // The call card's live calls (CallModel.barLine), "" for none; returns
+    // the chip's text.
+    function callState(line: string): string {
+      root.nowMs = Date.now()
+      root.callLine = line
+      return root.callChip
     }
   }
 

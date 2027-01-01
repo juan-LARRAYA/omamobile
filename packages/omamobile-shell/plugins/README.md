@@ -118,8 +118,8 @@ the file and re-reading it every 30 s, since the service replaces it with
 rename(2).
 
 **Mobile network and calls:** the cellular icon and the call chip come from
-`omamobile-cell-watch` and `omamobile-call-watch --observe` (see
-omamobile.call below); without a modem or omatel's agent they don't show.
+`omamobile-cell-watch` and omamobile.call (below), which hands over its live
+calls with `callState`; without a modem or omatel's agent they don't show.
 
 IPC (`omarchy-shell omamobile.bar <method>`), for scripts and tests; no
 gesture or key binds it yet:
@@ -130,6 +130,7 @@ gesture or key binds it yet:
 | `toggleQuickSettings` | Open or close it |
 | `notificationsSeen <timestamp>` | Notifications up to this one (milliseconds) have been seen; returns the unread count |
 | `unread` | The unread count |
+| `callState <json>` | The call card's live calls (states and answer times, no numbers or names), empty for none; returns the chip's text |
 
 ## omamobile.quicksettings
 
@@ -1129,7 +1130,8 @@ and `omamobile-call-top` (the strip), on the overlay layer, with
 
 The status bar (`omamobile.bar`) shows the call in progress as a green chip
 with its time beside the clock (a tap opens the Phone app's in-call screen),
-from `omamobile-call-watch --observe` (no wake, no name), and the mobile
+handed over by this plugin's own watcher when a live call changes or a bar
+that just loaded asks (`syncBar`), and the mobile
 network from `omamobile-cell-watch`: ModemManager's API (omamobile-mmd on
 the Pixel 7 Pro), as bars and the network type ("LTE", "5G", "R" when
 roaming), "No SIM", "SIM locked", the airplane when the radio is off, and

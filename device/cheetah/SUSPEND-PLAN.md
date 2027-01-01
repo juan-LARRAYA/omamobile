@@ -365,7 +365,7 @@ the lock screen) only delay sleep and don't count.
 | Stay awake | Omarchy's idle indicator (`omarchy-toggle-idle stay-awake`, the quick-settings tile) also keeps the phone out of sleep, screen off or not: the user's "Keep awake" for a download or a long task | `omamobile-sleepd` |
 | An SSH session | any established connection to port 22 (`ss`); if `ss` can't answer, it refuses. We work over USB SSH, and the link drops in sleep | `omamobile-sleepd` |
 | Media playing | a PipeWire sink in state `RUNNING` (`pactl list short sinks`; idle sinks read IDLE or SUSPENDED). Checked by the watcher itself rather than an inhibitor in `omamobile-audio` | `omamobile-sleepd` |
-| A call ringing or in progress | a block inhibitor ("Omamobile calls") while omatel's agent lists any call, held by the call card's watcher (not the bar's `--observe` copy) | `omamobile-call-watch` |
+| A call ringing or in progress | a block inhibitor ("Omamobile calls") while omatel's agent lists any call, held by the call card's watcher (not an `--observe` copy) | `omamobile-call-watch` |
 | A GNSS session | the stack's unit runs under `systemd-inhibit --what=sleep --mode=block` ("Omamobile GNSS"); it ends with the stack, a minute after the last client | omamobile-gnss 0.2.2 |
 | `omarchy update` | Omarchy's own update inhibitor (`omamobile-update` keeps it) | omamobile-omarchy |
 | Anything else | `systemd-inhibit --what=sleep --mode=block CMD` | the user |

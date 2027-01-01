@@ -122,6 +122,36 @@ Item {
     onTriggered: watch.running = true
   }
 
+  // The status bar's call chip (omamobile.bar) shows what this card's
+  // watcher reports. One call to it at a time, so the last state wins.
+  readonly property string barLine: CallModel.barLine(callState)
+  property string barSent: ""
+  onBarLineChanged: sendBar()
+
+  function sendBar() {
+    if (barCall.running || barSent === barLine) return
+    barSent = barLine
+    barCall.command = barArgv(barLine)
+    barCall.running = true
+  }
+  function barArgv(line) { return ["qs", "ipc", "-p", Quickshell.shellDir, "call", "omamobile.bar", "callState", line] }
+
+  // `shell call omamobile.call syncBar ''`: a bar that just loaded has no
+  // chip and asks for the calls. A call to it still under way may reach
+  // either bar, so what follows it is sent whatever it is.
+  function syncBar() {
+    barSent = barCall.running ? "unknown" : ""
+    sendBar()
+  }
+
+  // Nobody would clear the chip after this.
+  Component.onDestruction: if (barLine !== "") Quickshell.execDetached(barArgv(""))
+
+  Process {
+    id: barCall
+    onRunningChanged: if (!running) root.sendBar()
+  }
+
   // The lock's state, asked afresh while a call is shown (the lock service
   // isn't one a third-party plugin can bind to).
   Process {

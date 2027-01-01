@@ -35,6 +35,17 @@ assert.strictEqual(M.mode(M.parseLine(line([quiet])), true, false), "none", "a s
 assert.strictEqual(M.mode(M.parseLine(line([active, Object.assign({}, quiet, { state: "waiting" })])), true, false), "in-call", "nor a silenced waiting call")
 console.log("ok - call model: incoming over the lock, heads-up when unlocked or waiting, in-call over the lock, a chip otherwise; silenced calls get none")
 
+// The status bar's chip
+const Bar = require(path.join(__dirname, "../plugins/omamobile.bar/StatusModel.js"))
+const bar = calls => M.barLine(M.parseLine(line(calls)))
+assert.strictEqual(bar([]), "")
+assert.strictEqual(bar([ring]), "", "a ringing call has the card, not the chip")
+assert.strictEqual(M.barLine(M.emptyState()), "")
+assert.ok(!/2025550147|Ada|\/c\//.test(bar([active, Object.assign({}, ring, { state: "held" })])), "no number, name or id on a command line")
+assert.strictEqual(Bar.callChip(bar([active]), 85000), "1:23")
+assert.strictEqual(Bar.callChip(bar([Object.assign({}, active, { state: "dialing" })]), 85000), "Calling")
+console.log("ok - call model: the bar's chip gets the live calls without numbers or names")
+
 // Labels
 assert.strictEqual(M.title(ring), "Ada Lovelace")
 assert.strictEqual(M.subtitle(ring), "+1 202-555-0123")

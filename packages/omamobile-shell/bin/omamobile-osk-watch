@@ -49,7 +49,7 @@ query() {
   fi
 }
 
-exec 3< <(exec "$GDBUS" monitor --session --dest "$NAME" --object-path "$OBJ" 2>/dev/null)
+exec 3< <(exec setpriv --pdeathsig TERM "$GDBUS" monitor --session --dest "$NAME" --object-path "$OBJ" 2>/dev/null)
 mon=$!
 
 query

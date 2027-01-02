@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Tests for bin/omamobile-osk-watch on a private session bus (test/all runs
+it under dbus-run-session) against a fake sm.puri.OSK0 keyboard: initial false
+without a keyboard, show/hide/duplicate suppression, unrelated properties,
+invalidation, keyboard leaving and returning visible, clean exit on SIGTERM
+and broken pipe with no leftover gdbus child."""
+
+import os
+import select
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.join(HERE, "..", "bin", "omamobile-osk-watch")
+failures = 0
+
+
+def check(name, condition, detail=""):
+    global failures
+    print("%s - osk watch: %s%s" % (
+        "ok" if condition else "not ok", name, "" if condition else "  # " + str(detail)))
+    if not condition:
+        failures += 1
+
+
+def read_line(proc, timeout=3.0):
+    r, _, _ = select.select([proc.stdout], [], [], timeout)
+    if not r:
+        return None
+    line = proc.stdout.readline()
+    return line.rstrip("\n") if line else None
+
+
+def no_extra_line(proc, wait=0.25):
+    r, _, _ = select.select([proc.stdout], [], [], wait)
+    if not r:
+        return None
+    line = proc.stdout.readline()
+    return line.rstrip("\n") if line else ""
+
+
+def child_pids(ppid):
+    res = subprocess.run(
+        ["ps", "-o", "pid=", "--ppid", str(ppid)],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    return [int(x) for x in res.stdout.split() if x.strip()]
+
+
+FAKE_OSK = r'''
+import sys, dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+NAME = "sm.puri.OSK0"
+PATH = "/sm/puri/OSK0"
+IFACE = "sm.puri.OSK0"
+
+class Osk(dbus.service.Object):
+    def __init__(self, bus, initial):
+        super().__init__(bus, PATH)
+        self.visible = bool(initial)
+
+    @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
+    def Get(self, iface, prop):
+        if iface == IFACE and prop == "Visible":
+            return dbus.Boolean(self.visible)
+        raise dbus.exceptions.DBusException("unknown property")
+
+    @dbus.service.signal(dbus.PROPERTIES_IFACE, signature="sa{sv}as")
+    def PropertiesChanged(self, iface, changed, invalidated):
+        pass
+
+    @dbus.service.method("org.test.OskControl", in_signature="s")
+    def Do(self, cmd):
+        if cmd == "show":
+            self.visible = True
+            self.PropertiesChanged(IFACE, {"Visible": dbus.Boolean(True)}, [])
+        elif cmd == "hide":
+            self.visible = False
+            self.PropertiesChanged(IFACE, {"Visible": dbus.Boolean(False)}, [])
+        elif cmd == "other":
+            self.PropertiesChanged(IFACE, {"Layout": dbus.String("us")}, [])
+        elif cmd == "invalidate-true":
+            self.visible = True
+            self.PropertiesChanged(IFACE, {}, ["Visible"])
+        elif cmd == "quit":
+            GLib.idle_add(loop.quit)
+
+initial = (sys.argv[1] == "true") if len(sys.argv) > 1 else False
+bus = dbus.SessionBus()
+bus_name = dbus.service.BusName(NAME, bus)
+osk = Osk(bus, initial)
+sys.stdout.write("ready\n")
+sys.stdout.flush()
+loop = GLib.MainLoop()
+loop.run()
+'''
+
+
+def start_fake(initial=False):
+    p = subprocess.Popen(
+        [sys.executable, "-u", "-c", FAKE_OSK, "true" if initial else "false"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    line = read_line(p, timeout=5.0)
+    assert line == "ready", "fake OSK failed to start: %r / %s" % (line, p.stderr.read())
+    return p
+
+
+def ctrl(cmd):
+    import dbus
+    bus = dbus.SessionBus()
+    obj = bus.get_object("sm.puri.OSK0", "/sm/puri/OSK0", introspect=False)
+    obj.Do(cmd, dbus_interface="org.test.OskControl")
+
+
+def main():
+    env = os.environ.copy()
+    # Non-C locale in caller must not break gdbus monitor parsing.
+    env["LANGUAGE"] = "es"
+    env["LC_MESSAGES"] = "C"
+
+    watch = subprocess.Popen(
+        [TOOL], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
+    )
+    fake = None
+    try:
+        first = read_line(watch)
+        check("starts with visible false when no keyboard is on the bus", first == "visible false", first)
+
+        fake = start_fake(initial=False)
+        extra = no_extra_line(watch)
+        check("keyboard appearing hidden emits no duplicate", extra is None, extra)
+
+        ctrl("show")
+        line = read_line(watch)
+        check("reports visible true when shown", line == "visible true", line)
+
+        ctrl("show")
+        extra = no_extra_line(watch)
+        check("suppresses duplicate visible true", extra is None, extra)
+
+        ctrl("other")
+        extra = no_extra_line(watch)
+        check("ignores unrelated property changes", extra is None, extra)
+
+        ctrl("hide")
+        line = read_line(watch)
+        check("reports visible false when hidden", line == "visible false", line)
+
+        ctrl("invalidate-true")
+        line = read_line(watch)
+        check("re-queries when Visible is invalidated", line == "visible true", line)
+
+        ctrl("quit")
+        fake.wait(timeout=5)
+        fake = None
+        line = read_line(watch)
+        check("reports visible false when keyboard leaves the bus", line == "visible false", line)
+
+        fake = start_fake(initial=True)
+        line = read_line(watch)
+        check("reports visible true when keyboard returns already visible", line == "visible true", line)
+
+        children = child_pids(watch.pid)
+        watch.terminate()
+        rc = watch.wait(timeout=5)
+        time.sleep(0.1)
+        still_alive = []
+        for pid in children:
+            try:
+                os.kill(pid, 0)
+                still_alive.append(pid)
+            except ProcessLookupError:
+                pass
+        check("exits cleanly on SIGTERM with no leftover child", rc == 0 and not still_alive, (rc, still_alive))
+        watch = None
+
+        # Broken pipe: closing stdout causes a clean exit on the next event.
+        watch2 = subprocess.Popen(
+            [TOOL], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
+        )
+        try:
+            first2 = read_line(watch2)
+            check("starts with visible true when keyboard is already visible", first2 == "visible true", first2)
+            children2 = child_pids(watch2.pid)
+            watch2.stdout.close()
+            ctrl("hide")
+            rc2 = watch2.wait(timeout=5)
+            time.sleep(0.1)
+            still_alive2 = []
+            for pid in children2:
+                try:
+                    os.kill(pid, 0)
+                    still_alive2.append(pid)
+                except ProcessLookupError:
+                    pass
+            check("exits cleanly when stdout closes with no leftover child", rc2 == 0 and not still_alive2, (rc2, still_alive2))
+            watch2 = None
+        finally:
+            if watch2 is not None:
+                watch2.kill()
+                watch2.wait()
+    finally:
+        if watch is not None:
+            watch.kill()
+            watch.wait()
+        if fake is not None:
+            fake.kill()
+            fake.wait()
+
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

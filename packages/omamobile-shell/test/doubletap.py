@@ -184,6 +184,43 @@ def picked_up(near, dpms):
 check("picked up while dark: wakes once", picked_up(False, "Off\n") == 1)
 check("picked up in a pocket: stays dark", picked_up(True, "Off\n") == 0)
 check("picked up while lit: nothing", picked_up(False, "On\n") == 0)
+
+
+# While the screen is surely lit nothing is fed to the detector: no
+# omamobile-keys for two quick taps on a key. Dark, they wake as before.
+def tapped_twice(dpms, backlight=False):
+    touch, touch_end = os.pipe()
+    woken, mutes = [], []
+    for t, type_, code, value in tap(10.0, 500, 1000) + tap(10.2, 500, 1000):
+        os.write(touch_end, dt.EVENT.pack(int(t), int(t % 1 * 1e6), type_, code, value))
+    os.close(touch_end)
+    names = "wake", "dsi_dpms_paths", "lock_dark_unlocked", "backlight_off", "mute_moves"
+    saved = [getattr(dt, n) for n in names]
+    with tempfile.NamedTemporaryFile("w+") as fh:
+        fh.write(dpms or "")
+        fh.flush()
+        fakes = (lambda: woken.append(1), lambda: [fh.name] if dpms else [], lambda: None,
+                 lambda paths: backlight, lambda fd, on: mutes.append(on))
+        for n, f in zip(names, fakes):
+            setattr(dt, n, f)
+        try:
+            dt.watch(touch, FakeProximity())
+        finally:
+            for n, f in zip(names, saved):
+                setattr(dt, n, f)
+    return len(woken), mutes
+
+
+check("double tap while lit: nothing runs, moves are muted", tapped_twice("On\n") == (0, [True]), tapped_twice("On\n"))
+check("double tap while dark: wakes, nothing muted", tapped_twice("Off\n") == (1, []), tapped_twice("Off\n"))
+check("DPMS On with the backlight off: still wakes", tapped_twice("On\n", True) == (1, []))
+check("no DSI connector: still wakes, nothing muted", tapped_twice(None) == (1, []))
+with tempfile.TemporaryDirectory() as sysfs:
+    check("no backlight: not off", dt.backlight_off(dt.backlight_paths(sysfs)) is False)
+    os.makedirs(sysfs + "/class/backlight/panel")
+    for value, off in (("0", False), ("4", True)):
+        open(sysfs + "/class/backlight/panel/bl_power", "w").write(value + "\n")
+        check("bl_power %s: %s" % (value, "off" if off else "on"), dt.backlight_off(dt.backlight_paths(sysfs)) is off)
 with tempfile.TemporaryDirectory() as home:
     os.environ["HOME"], config = home, home + "/.config"
     check("pick up to wake is off by default", not dt.pickup_wanted())

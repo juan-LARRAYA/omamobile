@@ -27,6 +27,7 @@ and omamobile-sensors offers the gesture. The sensor hub detects it, also
 while the phone sleeps.
 """
 
+import ctypes
 import fcntl
 import glob
 import os
@@ -55,6 +56,8 @@ BTN_TOUCH = 0x14a
 ABS_MT_POSITION_X, ABS_MT_POSITION_Y = 0x35, 0x36
 INPUT_PROP_DIRECT = 0x01
 EVENT = struct.Struct("llHHi")   # struct input_event: timeval, type, code, value
+INPUT_MASK = struct.Struct("IIQ")   # struct input_mask: type, codes_size, codes_ptr
+EVIOCSMASK = (1 << 30) | (INPUT_MASK.size << 16) | (ord("E") << 8) | 0x93
 LONG_BITS = struct.calcsize("l") * 8
 
 
@@ -97,6 +100,17 @@ def x_range(fd):
         return high - low if high > low else 1080
     except OSError:
         return 1080
+
+
+def mute_moves(fd, on):
+    """EVIOCSMASK: while on, the kernel leaves EV_ABS out of what fd reads, so
+    a moving finger doesn't wake this process for every frame. BTN_TOUCH
+    still comes. Refused (not an evdev node): everything comes, as before."""
+    codes = ctypes.create_string_buffer((b"\0" if on else b"\xff") * 8, 8)   # ABS_CNT bits
+    try:
+        fcntl.ioctl(fd, EVIOCSMASK, INPUT_MASK.pack(EV_ABS, 8, ctypes.addressof(codes)))
+    except OSError:
+        pass
 
 
 class DoubleTap:
@@ -149,6 +163,23 @@ def screen_dark(sysfs="/sys", paths=None):
         except OSError:
             pass
     return not states or any(s != "On" for s in states)
+
+
+def backlight_paths(sysfs="/sys"):
+    return glob.glob(sysfs + "/class/backlight/*/bl_power")
+
+
+def backlight_off(paths):
+    """Whether a backlight is powered down (bl_power not 0), which
+    omamobile-keys takes for a dark screen whatever DPMS says."""
+    for path in paths:
+        try:
+            with open(path) as f:
+                if f.read().strip() != "0":
+                    return True
+        except OSError:
+            pass
+    return False
 
 
 class Proximity:
@@ -293,8 +324,10 @@ def watch(fd, prox, pickup=None):
         taps = DoubleTap(DIST_MAX * x_range(fd))
         last_touch = 0.0
         dpms_paths = dsi_dpms_paths()
+        bl_paths = backlight_paths()
         can_tell = bool(dpms_paths)
         was_dark = screen_dark(paths=dpms_paths) if can_tell else False
+        muted = False   # the screen is surely lit: a double tap has nothing to wake
         while True:
             # The screen went dark: lock it if unlocked, before a touch on it
             # can reach the app underneath.
@@ -303,6 +336,11 @@ def watch(fd, prox, pickup=None):
                 if dark and not was_dark:
                     lock_dark_unlocked()
                 was_dark = dark
+                lit = not dark and not backlight_off(bl_paths)
+                if lit != muted:
+                    muted = lit
+                    mute_moves(fd, muted)
+                    taps.down_at = taps.last_tap = None
             # Nothing to read for a moment: the proximity claim ends after
             # RELEASE_AFTER of no touches, and the screen is looked at again.
             poll = poll_timeout(was_dark, prox.claimed_at is not None)
@@ -326,6 +364,8 @@ def watch(fd, prox, pickup=None):
             data = os.read(fd, EVENT.size * 64)
             if not data:
                 return
+            if muted:
+                continue
             for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
                 sec, usec, type_, code, value = EVENT.unpack_from(data, i)
                 if type_ == EV_KEY and code == BTN_TOUCH and value == 1:

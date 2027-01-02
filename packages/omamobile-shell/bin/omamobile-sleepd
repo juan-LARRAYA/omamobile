@@ -76,7 +76,11 @@ now() {
   if [[ -n ${OMAMOBILE_SLEEP_CLOCK:-} ]]; then read -r t <"$OMAMOBILE_SLEEP_CLOCK"; else printf -v t '%(%s)T' -1; fi
 }
 
-enabled() { omarchy-toggle-enabled omamobile-sleep; }
+# The toggle's flag file, tested here as omarchy-toggle-enabled tests it: that
+# script started a second bash for it every idle_poll, with the toggle off
+# (the default) too.
+toggle_flag=$HOME/.local/state/omarchy/toggles/omamobile-sleep
+enabled() { [[ -f $toggle_flag ]]; }
 
 # As omamobile-keys: off when the backlight's bl_power says so, or when
 # Hyprland has the display powered off. Only a positive "off" counts.

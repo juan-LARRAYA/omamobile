@@ -8,7 +8,8 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-F=$t/bin; mkdir -p "$F" "$t/sys/power/suspend_stats" "$t/sys/class/backlight/panel" "$t/proc" "$t/home"
+F=$t/bin; mkdir -p "$F" "$t/sys/power/suspend_stats" "$t/sys/class/backlight/panel" "$t/proc" "$t/home/.local/state/omarchy/toggles"
+toggle=$t/home/.local/state/omarchy/toggles/omamobile-sleep  # the flag omarchy-toggle writes
 fail() { printf 'not ok - %s\n' "$1" >&2; sed 's/^/# /' "$t/log" "$t/out" >&2 2>/dev/null; exit 1; }
 fake() { printf '#!/bin/bash\nT=%q\n%s\n' "$t" "$2" >"$F/$1"; chmod +x "$F/$1"; }
 
@@ -31,7 +32,8 @@ if [[ -f $T/release_at ]] && (( $(cat "$T/clock") >= $(cat "$T/release_at") )); 
 # count of completed suspends goes up and the wake reason is set, with no signal to the watcher.
 if [[ -f $T/woke_at ]] && (( $(cat "$T/clock") >= $(cat "$T/woke_at") )); then rm -f "$T/woke_at"
   echo $(( $(cat "$T/sys/power/suspend_stats/success") + 1 )) >"$T/sys/power/suspend_stats/success"; cat "$T/wake_irq" >"$T/sys/power/pm_wakeup_irq"; fi'
-fake omarchy-toggle-enabled '[[ $1 == omamobile-sleep && -f $T/toggle ]]'
+# The watcher reads the flag itself: a poll that runs this script again is a regression.
+fake omarchy-toggle-enabled 'echo x >>"$T/togglecalls"; [[ -f $HOME/.local/state/omarchy/toggles/$1 ]]'
 fake omarchy-hw-display 'echo panel'
 fake hyprctl '[[ $1 == monitors ]] && printf "[{\"dpmsStatus\": %s}]\n" "$(cat "$T/dpms")"'
 fake omarchy-shell '[[ "$*" == "lock status" ]] && echo x >>"$T/lockcalls" && printf "{\"locked\":true,\"secure\":%s}\n" "$(cat "$T/secure")"
@@ -56,7 +58,7 @@ esac'
 
 # A screen-off, locked phone with nothing holding it awake.
 reset() {
-  : >"$t/log"; echo 1000 >"$t/clock"; touch "$t/toggle"
+  : >"$t/log"; echo 1000 >"$t/clock"; touch "$toggle"
   echo 4 >"$t/sys/class/backlight/panel/bl_power"; echo false >"$t/dpms"; echo true >"$t/secure"
   : >"$t/ssh"; : >"$t/inhibitors"
   printf '50\talsa_output.aoc\tPipeWire\ts16le 2ch 48000Hz\tSUSPENDED\n' >"$t/sinks"
@@ -97,7 +99,8 @@ refused() { # NAME SETUP...
   reset; eval "$2"; watch 200
   [[ $(suspends) == 0 ]] || fail "$1: no sleep"
 }
-refused "the toggle is off" 'rm -f "$t/toggle"'
+refused "the toggle is off" 'rm -f "$toggle"'
+[[ ! -e $t/togglecalls ]] || fail "the toggle is read without starting omarchy-toggle-enabled"
 refused "the screen is on" 'echo 0 >"$t/sys/class/backlight/panel/bl_power"; echo true >"$t/dpms"'
 refused "the lock isn't secure" 'echo false >"$t/secure"'
 refused "an SSH session is open" 'echo "0 0 172.16.42.1:22 172.16.42.2:51234" >"$t/ssh"'
@@ -245,7 +248,7 @@ reset; echo "0 0 172.16.42.1:22 172.16.42.2:51234" >"$t/ssh"; echo 1004 >"$t/now
 
 # "now" from the key handler: nothing with the toggle off; a signal to the
 # watcher when it runs; one checked attempt of its own when it doesn't.
-reset; rm -f "$t/toggle"; sleepd now
+reset; rm -f "$toggle"; sleepd now
 [[ ! -s $t/log ]] || fail "now with the toggle off does nothing"
 reset; touch "$t/active"; sleepd now
 grep -c 'systemctl --user kill --signal=USR1 --kill-whom=main omamobile-sleepd.service' "$t/log" >/dev/null || fail "now signals the running watcher"

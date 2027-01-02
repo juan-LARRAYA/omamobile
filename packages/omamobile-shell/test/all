@@ -1632,9 +1632,11 @@ grep -cx 'ExecStart=/usr/bin/omamobile-weather' systemd/user/omamobile-weather.s
 pass "the lock screen's weather runs at login and every 30 minutes"
 # Auto-sleep is on by default only where the device package says suspend is
 # verified: setup-user's one step, gated on auto-sleep-default (its behaviour
-# is test/setup-user.sh's). Nothing else turns the toggle on.
+# is test/setup-user.sh's). Nothing else turns the toggle on; sleepd only
+# names the flag, to read it.
 if grep -rnE '^[^#]*(omarchy-toggle omamobile-sleep( on| toggle|$)|toggles/omamobile-sleep)' bin install systemd plugins |
-   grep -vE '^bin/omamobile-setup-user:[0-9]+:  touch ~/\.local/state/omarchy/toggles/omamobile-sleep$'; then
+   grep -vE '^bin/omamobile-setup-user:[0-9]+:  touch ~/\.local/state/omarchy/toggles/omamobile-sleep$' |
+   grep -vE '^bin/omamobile-sleepd:[0-9]+:toggle_flag=\$HOME/\.local/state/omarchy/toggles/omamobile-sleep$'; then
   fail "nothing but the device-gated setup step turns the omamobile-sleep toggle on by default"
 fi
 grep -B3 'touch ~/.local/state/omarchy/toggles/omamobile-sleep$' bin/omamobile-setup-user | grep -c 'auto-sleep-default' >/dev/null ||

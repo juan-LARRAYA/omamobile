@@ -50,16 +50,23 @@ def child_pids(ppid):
     return [int(x) for x in res.stdout.split() if x.strip()]
 
 
+def pid_alive(pid):
+    try:
+        with open("/proc/%d/stat" % pid, "r") as f:
+            stat = f.read()
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    rparen = stat.rfind(")")
+    if rparen == -1:
+        return False
+    fields = stat[rparen + 1:].split()
+    return bool(fields) and fields[0] not in ("Z", "X", "x")
+
+
 def wait_gone(pids, timeout=2.0):
     deadline = time.monotonic() + timeout
     while True:
-        alive = []
-        for pid in pids:
-            try:
-                os.kill(pid, 0)
-                alive.append(pid)
-            except ProcessLookupError:
-                pass
+        alive = [pid for pid in pids if pid_alive(pid)]
         if not alive or time.monotonic() >= deadline:
             return alive
         time.sleep(0.05)
